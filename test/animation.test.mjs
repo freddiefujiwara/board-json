@@ -181,10 +181,15 @@ test('board-wide image budget counts authored occurrences and enforces limits', 
   };
   assert.throws(() => assertAnimationImageBudget([many]), /Too many animation image keyframes/);
   const prefix = 'data:image/png;base64,';
-  const large = prefix + 'a'.repeat(119976);
+  // Keep each source within the 120,000-character embedded-image limit.
+  // Distinct sources make every keyframe an image switch, so the base
+  // source plus 16 switches exceed the 2,000,000-character board budget.
+  const largeA = prefix + 'a'.repeat(119976);
+  const largeB = prefix + 'b'.repeat(119976);
+  assert.ok(largeA.length <= 120000 && largeB.length <= 120000);
   const over = {
-    ...image, src: large,
-    animation: {keyframes: Array.from({length: 16}, (_, i) => ({src: i % 2 ? large : large + 'aaaa'}))},
+    ...image, src: largeA,
+    animation: {keyframes: Array.from({length: 16}, (_, i) => ({src: i % 2 ? largeA : largeB}))},
   };
   assert.throws(() => assertAnimationImageBudget([over]), /exceed board capacity/);
 });
