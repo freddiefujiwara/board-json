@@ -91,11 +91,17 @@ export function normalizeAnimation(animation, object = {}) {
     }
     if (keyframe.src !== undefined) {
       if (!isImage) throw new TypeError('Animation keyframe src is only valid for image objects');
-      imageKeyframes += 1;
-      if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
-        throw new RangeError('Too many animation image keyframes');
+      const nextSrc = validateImageSource(keyframe.src);
+      // Canonical frames repeat the effective src on every keyframe, so
+      // only an actual switch counts; otherwise re-normalizing a
+      // normalized animation would spuriously exceed the limit.
+      if (nextSrc !== current.src) {
+        imageKeyframes += 1;
+        if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
+          throw new RangeError('Too many animation image keyframes');
+        }
+        current.src = nextSrc;
       }
-      current.src = validateImageSource(keyframe.src);
     }
     if (isImage) frame.src = current.src;
     return frame;
@@ -146,8 +152,13 @@ export function evaluateAnimation(animation, elapsedMs) {
   return state;
 }
 
-/** The identity state for an element without animation (time-zero/static). */
+/** Time-zero/static state: t=0 frame if animated, else identity. */
 export function staticAnimationState(object = {}) {
+  // Still output is the animation's t=0 appearance, not identity, when the
+  // first keyframe offsets/scales/rotates/fades or switches the image.
+  if (object.animation) {
+    return evaluateAnimation(normalizeAnimation(object.animation, object), 0);
+  }
   const state = {};
   for (const name of FIELD_NAMES) state[name] = FIELDS[name].initial;
   if (object.type === 'image') state.src = object.src;
@@ -158,7 +169,7 @@ export function staticAnimationState(object = {}) {
  * The unique embedded image sources an element needs pre-decoded before
  * playback, including every image-switching keyframe. Elements without
  * animation contribute only their own image source. (The board-wide
- * capacity rule counts authored occurrences instead; see
+ * capacity rule counts image switches instead; see
  * `assertAnimationImageBudget`.)
  */
 export function animationImageSources(object) {
@@ -174,24 +185,30 @@ export function animationImageSources(object) {
 
 /**
  * Enforce the board-wide image capacity from the specification: element
- * sources plus each authored keyframe `src` occurrence total at most
- * 2,000,000 characters. Pass raw (pre-normalization) objects so repeated
- * identical keyframe sources still count per occurrence.
+ * sources plus each keyframe image switch total at most 2,000,000
+ * characters. Raw and normalized objects give the same result because a
+ * repeated effective `src` is not a switch.
  */
 export function assertAnimationImageBudget(objects) {
   let total = 0;
   for (const object of objects) {
     if (object.type !== 'image') continue;
-    total += validateImageSource(object.src).length;
+    let currentSrc = validateImageSource(object.src);
+    total += currentSrc.length;
     const keyframes = object.animation?.keyframes ?? [];
     let imageKeyframes = 0;
     for (const keyframe of keyframes) {
       if (keyframe.src === undefined) continue;
+      const nextSrc = validateImageSource(keyframe.src);
+      // Repeated effective src (canonical form) is not a new switch and
+      // must not be charged again, keeping the budget idempotent.
+      if (nextSrc === currentSrc) continue;
       imageKeyframes += 1;
       if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
         throw new RangeError('Too many animation image keyframes');
       }
-      total += validateImageSource(keyframe.src).length;
+      total += nextSrc.length;
+      currentSrc = nextSrc;
     }
     if (total > MAX_ANIMATION_IMAGE_TOTAL_LENGTH) {
       throw new RangeError('Animation image sources exceed board capacity');

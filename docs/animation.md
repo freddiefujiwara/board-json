@@ -30,9 +30,11 @@ from the public entry point.
   t=0; after the final finite cycle the last keyframe (image included)
   is held. `elapsedMs` must be finite and non-negative; fractional
   playback positions are accepted. The library manages no timers or UI.
-- `staticAnimationState(object)` is the identity state, i.e. the t=0
-  static appearance used for still output such as Whiteboard's PPT
-  export.
+- `staticAnimationState(object)` is the t=0 appearance (the first
+  keyframe when animated, identity otherwise), used for still output
+  such as Whiteboard's PPT export. Normalization and the image budget
+  are idempotent: canonical frames repeat the effective `src`, and only
+  an actual image switch counts toward the keyframe/capacity limits.
 - `animationImageSources(object)` lists the unique embedded sources that
   must be pre-decoded before playback, including image-switching
   keyframes, so a frame switch never waits on a decode.
