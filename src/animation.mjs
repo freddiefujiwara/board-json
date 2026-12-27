@@ -42,8 +42,12 @@ function rejectUnknownKeys(object, allowed, label) {
  * read). Omitted keyframe fields are resolved here: the first frame falls
  * back to the specification defaults and later frames inherit the previous
  * frame, so evaluation never has to re-apply inheritance. For image
- * elements every canonical frame carries the effective `src`; for other
- * element types a keyframe `src` is rejected.
+ * elements a canonical frame carries `src` only when it switches the
+ * effective image; repeating the current `src` in authored input still
+ * counts as an authored occurrence (see below), but omitting it from the
+ * canonical form is what makes re-normalizing that form idempotent
+ * instead of charging the same switch again. For other element types a
+ * keyframe `src` is rejected.
  */
 export function normalizeAnimation(animation, object = {}) {
   if (!isPlainObject(animation)) throw new TypeError('Invalid animation');
@@ -92,23 +96,37 @@ export function normalizeAnimation(animation, object = {}) {
     if (keyframe.src !== undefined) {
       if (!isImage) throw new TypeError('Animation keyframe src is only valid for image objects');
       const nextSrc = validateImageSource(keyframe.src);
-      // Canonical frames repeat the effective src on every keyframe, so
-      // only an actual switch counts; otherwise re-normalizing a
-      // normalized animation would spuriously exceed the limit.
+      // Every authored `src` occurrence counts toward the 16-keyframe
+      // limit, even when it repeats the effective image: that is the
+      // published specification. The canonical form below only keeps
+      // `src` on an actual switch, so feeding it back in counts each
+      // switch once and stays within the limit it already passed.
+      imageKeyframes += 1;
+      if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
+        throw new RangeError('Too many animation image keyframes');
+      }
       if (nextSrc !== current.src) {
-        imageKeyframes += 1;
-        if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
-          throw new RangeError('Too many animation image keyframes');
-        }
+        frame.src = nextSrc;
         current.src = nextSrc;
       }
     }
-    if (isImage) frame.src = current.src;
     return frame;
   });
   if (previousT !== durationMs) throw new RangeError('Invalid animation keyframe t');
 
   return {durationMs, iterations, keyframes: normalized};
+}
+
+// Canonical frames only carry `src` on a switch, so the effective image
+// at a frame is the most recent switch at or before it. The element's own
+// `src` is not part of the animation, so a normalized animation whose
+// first frame does not switch has no effective `src` here; callers that
+// need the base image (staticAnimationState) supply it.
+function effectiveSrc(keyframes, index) {
+  for (let i = index; i >= 0; i -= 1) {
+    if (keyframes[i].src !== undefined) return keyframes[i].src;
+  }
+  return undefined;
 }
 
 /**
@@ -131,7 +149,8 @@ export function evaluateAnimation(animation, elapsedMs) {
     const last = keyframes[keyframes.length - 1];
     const state = {};
     for (const name of FIELD_NAMES) state[name] = last[name];
-    if (last.src !== undefined) state.src = last.src;
+    const src = effectiveSrc(keyframes, keyframes.length - 1);
+    if (src !== undefined) state.src = src;
     return state;
   }
 
@@ -146,9 +165,10 @@ export function evaluateAnimation(animation, elapsedMs) {
     state[name] = ratio === 0 ? from[name] : from[name] + (to[name] - from[name]) * ratio;
   }
   // At an exact keyframe time the segment starting there is selected above,
-  // so `from.src` is already the switched image; between keyframes the
-  // earlier frame's image stays until the next keyframe time.
-  if (from.src !== undefined) state.src = from.src;
+  // so the effective image already includes that frame's switch; between
+  // keyframes the earlier image stays until the next keyframe time.
+  const src = effectiveSrc(keyframes, index);
+  if (src !== undefined) state.src = src;
   return state;
 }
 
@@ -157,7 +177,9 @@ export function staticAnimationState(object = {}) {
   // Still output is the animation's t=0 appearance, not identity, when the
   // first keyframe offsets/scales/rotates/fades or switches the image.
   if (object.animation) {
-    return evaluateAnimation(normalizeAnimation(object.animation, object), 0);
+    const state = evaluateAnimation(normalizeAnimation(object.animation, object), 0);
+    if (state.src === undefined && object.type === 'image') state.src = object.src;
+    return state;
   }
   const state = {};
   for (const name of FIELD_NAMES) state[name] = FIELDS[name].initial;
@@ -185,30 +207,27 @@ export function animationImageSources(object) {
 
 /**
  * Enforce the board-wide image capacity from the specification: element
- * sources plus each keyframe image switch total at most 2,000,000
- * characters. Raw and normalized objects give the same result because a
- * repeated effective `src` is not a switch.
+ * sources plus every authored keyframe `src` occurrence total at most
+ * 2,000,000 characters, repeats included. Run this on authored (raw)
+ * objects; a canonical animation only retains actual switches, so it
+ * has already passed this check in its authored form.
  */
 export function assertAnimationImageBudget(objects) {
   let total = 0;
   for (const object of objects) {
     if (object.type !== 'image') continue;
-    let currentSrc = validateImageSource(object.src);
-    total += currentSrc.length;
+    total += validateImageSource(object.src).length;
     const keyframes = object.animation?.keyframes ?? [];
     let imageKeyframes = 0;
     for (const keyframe of keyframes) {
       if (keyframe.src === undefined) continue;
-      const nextSrc = validateImageSource(keyframe.src);
-      // Repeated effective src (canonical form) is not a new switch and
-      // must not be charged again, keeping the budget idempotent.
-      if (nextSrc === currentSrc) continue;
+      // Each authored occurrence is charged, even a repeat of the
+      // effective image, per the published specification.
       imageKeyframes += 1;
       if (imageKeyframes > MAX_ANIMATION_IMAGE_KEYFRAMES) {
         throw new RangeError('Too many animation image keyframes');
       }
-      total += nextSrc.length;
-      currentSrc = nextSrc;
+      total += validateImageSource(keyframe.src).length;
     }
     if (total > MAX_ANIMATION_IMAGE_TOTAL_LENGTH) {
       throw new RangeError('Animation image sources exceed board capacity');
