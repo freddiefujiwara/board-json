@@ -1,0 +1,1 @@
+{"demo":true,"objects":[{"color":"#E8F1FB","h":120,"id":"card","type":"rect","w":460,"x":60,"y":60},{"h":34,"id":"label","text":"点検：3件中2件完了","type":"text","w":404,"x":88,"y":96}],"schema":1}
