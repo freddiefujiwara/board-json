@@ -77,7 +77,37 @@ assert.equal(staticAnimationState({}).opacity, 1);
 console.log('consumer smoke OK');
 `;
 
-export async function consumerSmoke(root) {
+const COMMONJS_SMOKE = `
+const assert = require('node:assert/strict');
+const { validateBoard } = require('board-json');
+assert.equal(validateBoard({ demo: true, schema: 1, objects: [] }).schema, 1);
+console.log('CommonJS consumer smoke OK');
+`;
+
+const NODE_TYPES_SMOKE = `
+import { validateBoard, type NormalizedBoard } from 'board-json';
+const board: NormalizedBoard = validateBoard({ demo: true, schema: 1, objects: [] });
+const schema: 1 | 2 = board.schema;
+`;
+
+const BROWSER_TYPES_SMOKE = `
+import { prepareBoard, renderBoard } from 'board-json';
+const canvas: HTMLCanvasElement = document.createElement('canvas');
+const prepared = await prepareBoard({ demo: true, schema: 1, objects: [] });
+const transform = renderBoard(canvas, prepared, { elapsedMs: 0 });
+const scale: number = transform.scale;
+`;
+
+async function typeSmoke(consumer) {
+  await writeFile(path.join(consumer, 'node-types.mts'), NODE_TYPES_SMOKE);
+  await writeFile(path.join(consumer, 'browser-types.mts'), BROWSER_TYPES_SMOKE);
+  const flags = ['--strict', '--noEmit', '--module', 'nodenext', '--target', 'es2022'];
+  const tsc = ['exec', '--yes', '--package', 'typescript@5.9.3', '--', 'tsc'];
+  await npm([...tsc, ...flags, '--lib', 'ES2022', 'node-types.mts'], consumer);
+  await npm([...tsc, ...flags, '--lib', 'ES2022,DOM', 'browser-types.mts'], consumer);
+}
+
+export async function consumerSmoke(root, { typescript = false } = {}) {
   const packStdout = await npm(['pack', '--json'], root);
   const [pack] = JSON.parse(packStdout);
   const tarball = path.join(root, pack.filename);
@@ -87,7 +117,11 @@ export async function consumerSmoke(root) {
   await npm(['install', '--offline', '--no-audit', '--no-fund', tarball], consumer);
   await writeFile(path.join(consumer, 'smoke.mjs'), CONSUMER_SMOKE);
   const { stdout } = await execFileAsync(process.execPath, ['smoke.mjs'], { cwd: consumer });
-  return { pack, smoke: stdout.trim() };
+  await writeFile(path.join(consumer, 'smoke.cjs'), COMMONJS_SMOKE);
+  const cjs = await execFileAsync(process.execPath, ['smoke.cjs'], { cwd: consumer });
+  if (typescript) await typeSmoke(consumer);
+  return { pack, smoke: [stdout.trim(), cjs.stdout.trim(),
+    ...(typescript ? ['Node and browser TypeScript consumer smoke OK'] : [])].join('\n') };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -96,7 +130,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const errors = [];
   let pack;
   if (process.argv.includes('--consumer')) {
-    const result = await consumerSmoke(root);
+    const result = await consumerSmoke(root, { typescript: process.argv.includes('--typescript') });
     pack = result.pack;
     console.log(result.smoke);
   } else {

@@ -2,6 +2,42 @@
 
 Board JSONは、1枚のホワイトボードをテキスト、図形、小さな画像で表すJSON形式です。この文書は描画データだけを定めます。画面からのデータ取得、保存・投稿のAPI、認証は対象外です。既存の静的な形式（`schema: 1`）は維持します。図形・アニメーション拡張は `schema: 2` で表します。
 
+## npmパッケージの利用方法
+
+対応環境はNode.js 24以上です。npm公開後は、次のコマンドでインストールできます。実行時のnpm依存パッケージはありません。
+
+```sh
+npm install board-json
+```
+
+Node.jsでの検証・正規化は、ブラウザやCanvasがなくても利用できます。
+
+```js
+import { parseBoard } from 'board-json';
+
+const board = parseBoard('{"schema":1,"demo":true,"objects":[]}');
+console.log(board.schema);
+```
+
+CommonJSからも、Node.js 24以上の同期ESM読み込みを使って利用できます。
+
+```js
+const { validateBoard } = require('board-json');
+const board = validateBoard({ schema: 1, demo: true, objects: [] });
+```
+
+ブラウザで利用する場合は、npmパッケージを解決できるバンドラー等を使い、HTMLのCanvas要素に描画します。
+
+```js
+import { prepareBoard, renderBoard } from 'board-json';
+
+const prepared = await prepareBoard({ schema: 1, demo: true, objects: [] });
+const canvas = document.querySelector('canvas');
+renderBoard(canvas, prepared, { elapsedMs: 0 });
+```
+
+画像は埋め込みデータURLから読み込みます。外部URLの取得、保存、認証は実装しません。TypeScript向けの型定義も同梱しており、サーバー側でも検証APIを利用できます。Canvas描画APIを実行するには対応するブラウザのCanvas環境が必要です。
+
 ## v1：静的なボードと座標
 
 Board JSONはUTF-8のJSONオブジェクトです。ルートの必須項目は、`schema`（数値の `1`）、`demo`（真偽値の `true`）、`objects`（0〜50個の要素を持つ配列）です。`demo` は現行形式との互換性のための値で、公開やアクセスを許可する設定ではありません。公開用の例には架空のデータだけを使います。

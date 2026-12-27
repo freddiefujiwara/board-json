@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 export type Orientation = 'landscape' | 'portrait';
 export type Schema = 1 | 2;
 export interface Dimensions { width: number; height: number }

@@ -20,4 +20,4 @@ jobs:
       - name: Distribution preflight (exports, package.json, secret-like strings)
         run: node scripts/verify-distribution.mjs
       - name: Pack verification with real tarball consumer smoke
-        run: node scripts/verify-pack.mjs --consumer
+        run: node scripts/verify-pack.mjs --consumer --typescript
