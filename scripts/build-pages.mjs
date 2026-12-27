@@ -28,7 +28,34 @@ async function listMjs(dir, base = dir) {
   return out.sort();
 }
 
-export async function build({ sha = resolveSha(), outDir = path.join(root, 'dist'), srcDir = path.join(root, 'src') } = {}) {
+const SHA_RE = /^[0-9a-f]{40}$/;
+
+// Fetch previously published versions so old SHA-pinned URLs keep working
+// after a new deploy replaces the whole Pages artifact. The published
+// versions.json lists prior SHAs; each version's manifest lists its files.
+export async function fetchPreviousVersions(baseUrl, fetchImpl = fetch) {
+  const base = baseUrl.replace(/\/+$/, '');
+  const indexRes = await fetchImpl(`${base}/versions.json`);
+  if (!indexRes.ok) return [];
+  const shas = await indexRes.json();
+  const versions = [];
+  for (const sha of Array.isArray(shas) ? shas : []) {
+    if (!SHA_RE.test(sha)) continue;
+    const manifestRes = await fetchImpl(`${base}/versions/${sha}/manifest.json`);
+    if (!manifestRes.ok) continue;
+    const manifest = await manifestRes.json();
+    const files = {};
+    for (const rel of manifest.files ?? []) {
+      if (typeof rel !== 'string' || rel.includes('..')) continue;
+      const res = await fetchImpl(`${base}/versions/${sha}/${rel}`);
+      if (res.ok) files[rel] = await res.text();
+    }
+    if (files['index.mjs'] && files['manifest.json']) versions.push({sha, files});
+  }
+  return versions;
+}
+
+export async function build({ sha = resolveSha(), outDir = path.join(root, 'dist'), srcDir = path.join(root, 'src'), previousVersions = [] } = {}) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`not a full commit SHA: ${sha}`);
   const versionDir = path.join(outDir, 'versions', sha);
   await rm(outDir, { recursive: true, force: true });
@@ -78,15 +105,38 @@ export async function build({ sha = resolveSha(), outDir = path.join(root, 'dist
   };
   await writeFile(path.join(versionDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 
+  const restored = [];
+  for (const prev of previousVersions) {
+    if (!SHA_RE.test(prev.sha) || prev.sha === sha) continue;
+    for (const [rel, content] of Object.entries(prev.files)) {
+      if (rel.includes('..')) continue;
+      const dest = path.join(outDir, 'versions', prev.sha, rel);
+      await mkdir(path.dirname(dest), { recursive: true });
+      await writeFile(dest, content);
+    }
+    restored.push(prev.sha);
+  }
+  const allShas = [sha, ...restored.sort()];
+  await writeFile(path.join(outDir, 'versions.json'), JSON.stringify(allShas, null, 2) + '\n');
+
   await writeFile(path.join(outDir, '.nojekyll'), '');
   await writeFile(path.join(outDir, 'index.html'),
     `<!doctype html><meta charset="utf-8"><title>Board JSON preview</title>` +
     `<p>Board JSON preview build <code>${sha}</code></p>` +
-    `<p><a href="versions/${sha}/demo.html">demo</a> · <a href="versions/${sha}/manifest.json">manifest</a></p>\n`);
-  return { sha, versionDir, manifest };
+    `<p><a href="versions/${sha}/demo.html">demo</a> · <a href="versions/${sha}/manifest.json">manifest</a></p>` +
+    (restored.length ? `<p>Previous: ${restored.map(s => `<a href="versions/${s}/demo.html">${s.slice(0, 7)}</a>`).join(' · ')}</p>` : '') + '\n');
+  return { sha, versionDir, manifest, restored };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const r = await build();
-  console.log(`built versions/${r.sha}/ (${r.manifest.entrySource})`);
+  // On a real deploy (not PR CI), carry forward previously published
+  // SHA-pinned versions; a fetch failure must not block the new version.
+  let previousVersions = [];
+  if (process.env.GITHUB_ACTIONS && process.env.GITHUB_EVENT_NAME !== 'pull_request') {
+    const base = process.env.BOARD_JSON_PAGES_URL || 'https://freddiefujiwara.com/board-json';
+    try { previousVersions = await fetchPreviousVersions(base); }
+    catch (e) { console.warn(`previous versions not restored: ${e.message}`); }
+  }
+  const r = await build({ previousVersions });
+  console.log(`built versions/${r.sha}/ (${r.manifest.entrySource}), restored ${r.restored.length} previous`);
 }
