@@ -1,5 +1,6 @@
 import {boardDimensions, fitViewport} from './geometry.mjs';
 import {validateBoard} from './validation.mjs';
+import {drawShape} from './shapes.mjs';
 
 /** Decode before drawing: invalid images reject instead of partially painting. */
 export async function decodeDataImage(src) {
@@ -76,6 +77,8 @@ export function drawObject(ctx, object, dimensions, images, style = DEFAULT_STYL
         break;
       case 'text': drawText(ctx, object, dimensions, style); break;
       case 'image': ctx.drawImage(images.get(object.src), object.x, object.y, object.w, object.h); break;
+      case 'ellipse':
+      case 'polygon': drawShape(ctx, object); break;
       default: throw new TypeError('Unsupported board object type');
     }
   } finally { ctx.restore(); }

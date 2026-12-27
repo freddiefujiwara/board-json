@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardDimensions, fitViewport, validateBoard, validateImageSource, parseBoard, prepareBoard, renderBoard, wrapText} from '../src/index.mjs';
+import {boardDimensions, fitViewport, validateBoard, validateImageSource, parseBoard, prepareBoard, renderBoard, wrapText, SUPPORTED_SCHEMAS, SHAPE_TYPES, MIN_POLYGON_POINTS, MAX_POLYGON_POINTS} from '../src/index.mjs';
 import {normalizeObjectBase} from '../src/validation.mjs';
 import {decodeDataImage, drawObject} from '../src/renderer.mjs';
 
@@ -41,7 +41,7 @@ test('v1 canonical ordering, defaults and existing board field compatibility',()
 
 test('invalid roots, schemas, duplicate IDs and object field bounds are rejected',()=>{
   for(const bad of [null,[],0,'',{},board([],{demo:false}),board([],{objects:{}}),board(new Array(51))])assert.throws(()=>validateBoard(bad),/Invalid Board JSON/);
-  for(const schema of [0,2,'1',undefined])assert.throws(()=>validateBoard(board([],{schema})),/Unsupported/);
+  for(const schema of [0,3,'1','2',1.5,null,undefined])assert.throws(()=>validateBoard(board([],{schema})),/Unsupported/);
   assert.throws(()=>parseBoard(42),/string/);
   assert.throws(()=>parseBoard('{'),SyntaxError);
   assert.throws(()=>validateBoard(board([rect,{...rect}])),/Duplicate/);
@@ -129,4 +129,66 @@ test('text clipping and invalid canvas options',async()=>{
   assert.throws(()=>renderBoard(fixture({noContext:true}).canvas,p),/context unavailable/);
   assert.throws(()=>drawObject(f.ctx,{...rect,type:'bad'},boardDimensions(),new Map()),/Unsupported board object/);
   const small=await prepareBoard(board([{...rect,w:2,h:4}]));renderBoard(f.canvas,small);assert(f.calls.some(c=>c[0]==='roundRect'&&c[5]===1));
+});
+
+const ellipse={id:'e',type:'ellipse',x:80,y:80,w:120,h:60,color:'#137C72'};
+const diamond=[[0.5,0],[1,0.5],[0.5,1],[0,0.5]];
+const polygon={id:'p',type:'polygon',x:260,y:80,w:180,h:120,color:'#334D82',points:diamond};
+const boardV2=(objects,extra={})=>board(objects,{schema:2,...extra});
+
+test('schema 2 accepts v1 types plus ellipse/polygon in canonical order (01-1C shapes side)',()=>{
+  assert.deepEqual(SUPPORTED_SCHEMAS,[1,2]);assert(Object.isFrozen(SUPPORTED_SCHEMAS));
+  assert.deepEqual(SHAPE_TYPES,['ellipse','polygon']);assert.equal(MIN_POLYGON_POINTS,3);assert.equal(MAX_POLYGON_POINTS,64);
+  const data=boardV2([rect,ellipse,{...polygon,extra:1},line,text,img],{orientation:'portrait'});
+  const normalized=validateBoard(data);
+  assert.equal(normalized.schema,2);assert.equal(normalized.orientation,'portrait');
+  assert.deepEqual(normalized.objects.map(o=>o.type),['rect','ellipse','polygon','line','text','image']);
+  assert.deepEqual(normalized.objects[1],{...ellipse,text:''});
+  assert.deepEqual(normalized.objects[2],{...polygon,text:''});
+  assert.notEqual(normalized.objects[2].points,diamond);
+  assert.deepEqual(Object.keys(normalized.objects[2]),['id','type','x','y','w','h','color','text','points']);
+  // v1 objects inside v2 keep exactly the v1 canonical form.
+  assert.deepEqual(normalized.objects[0],validateBoard(board([rect])).objects[0]);
+  assert.deepEqual(parseBoard(JSON.stringify(data)),normalized);
+  // README v2 example.
+  const readme='{"schema":2,"demo":true,"objects":[{"id":"circle","type":"ellipse","x":80,"y":80,"w":120,"h":120,"color":"#137C72"},{"id":"decision","type":"polygon","x":260,"y":80,"w":180,"h":120,"color":"#334D82","points":[[0.5,0],[1,0.5],[0.5,1],[0,0.5]]}]}';
+  assert.deepEqual(parseBoard(readme).objects.map(o=>o.id),['circle','decision']);
+  assert.equal(validateBoard(boardV2(Array.from({length:50},(_,i)=>({...ellipse,id:`e_${i}`})))).objects.length,50);
+  // Unknown fields on v1 objects are still dropped, as in v1.
+  assert.equal('points' in validateBoard(boardV2([{...rect,points:diamond}])).objects[0],false);
+});
+
+test('schema 2 fails closed: shape errors, v1-only boards, unknown types and unintegrated animation',()=>{
+  // v1 never accepts the v2 shapes.
+  for(const shape of [ellipse,polygon])assert.throws(()=>validateBoard(board([shape])),/id or type/);
+  for(const bad of [{...rect,type:'star'},{...rect,type:'Ellipse'},{...ellipse,id:'a a'}])assert.throws(()=>validateBoard(boardV2([bad])),/id or type/);
+  assert.throws(()=>validateBoard(boardV2([{...ellipse,w:0}])),/position or size/);
+  assert.throws(()=>validateBoard(boardV2([{...polygon,color:'blue'}])),/color or text/);
+  assert.throws(()=>validateBoard(boardV2([{...polygon,points:[[0,0],[1,1]]}])),/point count/);
+  assert.throws(()=>validateBoard(boardV2([{...polygon,points:[[0,0],[1,0],[2,1]]}])),/polygon point/);
+  assert.throws(()=>validateBoard(boardV2([{...polygon,points:[[0,0],[1,1],[1,0],[0,1]]}])),/simple/);
+  assert.throws(()=>validateBoard(boardV2([ellipse,{...polygon,id:'e'}])),/Duplicate/);
+  for(const bad of [null,[],false,'bad'])assert.throws(()=>validateBoard(boardV2([bad])),/Invalid board object/);
+  assert.throws(()=>validateBoard(boardV2(new Array(51))),/Invalid Board JSON/);
+  assert.throws(()=>validateBoard(boardV2([],{demo:false})),/Invalid Board JSON/);
+  assert.throws(()=>validateBoard(boardV2([],{orientation:'square'})),/orientation/);
+  const animation={durationMs:1000,keyframes:[{t:0},{t:1000}]};
+  for(const object of [rect,ellipse,polygon,img])assert.throws(()=>validateBoard(boardV2([{...object,animation}])),/Unsupported board object animation/);
+  assert.throws(()=>validateBoard(boardV2([{...ellipse,animation:null}])),/animation/);
+  // v1 keeps its unknown-field canonicalization for animation.
+  assert.equal('animation' in validateBoard(board([{...rect,animation}])).objects[0],false);
+});
+
+test('renderBoard draws v2 shapes in array order via the shared drawObject',async()=>{
+  const p=await prepareBoard(boardV2([rect,ellipse,polygon,{...rect,id:'top'}]));
+  const {canvas,calls}=fixture();renderBoard(canvas,p,{width:1200,height:675,pixelRatio:1});
+  const names=calls.map(c=>c[0]);
+  const ellipseAt=names.indexOf('ellipse'),firstRect=names.indexOf('roundRect'),lastRect=names.lastIndexOf('roundRect');
+  assert(firstRect<ellipseAt&&ellipseAt<lastRect,'paint order');
+  assert.deepEqual(calls[ellipseAt],['ellipse',140,110,60,30,0,0,Math.PI*2]);
+  assert(calls.some(c=>c[0]==='moveTo'&&c[1]===350&&c[2]===80));
+  assert(calls.some(c=>c[0]==='lineTo'&&c[1]===440&&c[2]===140));
+  assert(calls.some(c=>c[0]==='closePath'));
+  assert(calls.some(c=>c[0]==='fillStyle'&&c[1]==='#334D82'));
+  assert.equal(calls.filter(c=>c[0]==='save').length,calls.filter(c=>c[0]==='restore').length);
 });

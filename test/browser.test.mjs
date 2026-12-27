@@ -56,9 +56,22 @@ try {
   let rejected=false;try{await prepareBoard(base([{...objects[3],src:'data:image/png;base64,abcd'}]));}catch{rejected=true;}
   assert(rejected,'malformed image decode rejected');
   assert(is(600,200,[17,119,85,255]),'failed decode did not change existing canvas');
-  rejected=false;try{validateBoard({...base([]),schema:2});}catch{rejected=true;}
+  rejected=false;try{validateBoard({...base([]),schema:3});}catch{rejected=true;}
   assert(rejected,'unsupported schema fails closed');
-  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs';
+  // 01-1C: schema 2 ellipse and polygon through the shared validateBoard/renderBoard.
+  const shapes=await prepareBoard({schema:2,demo:true,objects:[
+    {id:'e',type:'ellipse',x:100,y:100,w:200,h:100,color:'#ff0000'},
+    {id:'p',type:'polygon',x:400,y:100,w:200,h:200,color:'#0000ff',points:[[0.5,0],[1,1],[0,1]]},
+    {id:'over',type:'rect',x:180,y:140,w:40,h:20,color:'#00aa00'}]});
+  renderBoard(canvas,shapes,{width:1200,height:675,pixelRatio:1});
+  assert(is(120,150,[255,0,0,255])&&is(280,150,[255,0,0,255]),'ellipse fill');
+  assert(is(105,105,[255,255,255,255])&&is(295,195,[255,255,255,255]),'outside ellipse corners');
+  assert(is(200,150,[0,170,0,255]),'later object over ellipse');
+  assert(is(500,250,[0,0,255,255])&&is(500,120,[0,0,255,255]),'polygon fill');
+  assert(is(420,120,[255,255,255,255])&&is(580,120,[255,255,255,255]),'outside polygon');
+  rejected=false;try{validateBoard({schema:2,demo:true,objects:[{id:'a',type:'ellipse',x:0,y:0,w:10,h:10,animation:{durationMs:1000,keyframes:[{t:0},{t:1000}]}}]});}catch{rejected=true;}
+  assert(rejected,'unintegrated animation fails closed');
+  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes';
 }catch(error){result.textContent='FAIL: '+error.stack;}
 </script>`;
 
@@ -80,6 +93,6 @@ test('real Chromium renders and validates a v1 Board JSON scene',async()=>{
     let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',s=>stdout+=s);child.stderr.setEncoding('utf8').on('data',s=>stderr+=s);
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
     assert.equal(code,0,stderr.slice(-2000));
-    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs<\/pre>/,stdout.slice(0,3000));
+    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes<\/pre>/,stdout.slice(0,3000));
   }finally{await new Promise(resolve=>server.close(resolve));}
 });
