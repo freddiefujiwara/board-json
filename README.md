@@ -1,16 +1,18 @@
 # Board JSON
 
-Board JSONは、1枚のホワイトボードをテキスト、図形、小さな画像で表すJSON形式です。この文書は描画データだけを定めます。画面からのデータ取得、保存・投稿のAPI、認証は対象外です。既存の静的な形式（`schema: 1`）は維持します。図形・アニメーション拡張は `schema: 2` で表します。
+Board JSON is a JSON format for a whiteboard. A board can have text, shapes, and small images.
 
-## npmパッケージの利用方法
+This format describes what to draw. It does not cover reading a screen, saving or posting data through an API, or user login. Version 1 (`schema: 1`) is for static boards. Version 2 (`schema: 2`) adds more shapes and animation. You can still use version 1.
 
-対応環境はNode.js 24以上です。npm公開後は、次のコマンドでインストールできます。実行時のnpm依存パッケージはありません。
+## Use the npm package
+
+Use Node.js 24 or later. Install the package with npm. The package has no npm dependencies at runtime.
 
 ```sh
 npm install board-json
 ```
 
-Node.jsでの検証・正規化は、ブラウザやCanvasがなくても利用できます。
+You can check and normalize a board in Node.js. You do not need a browser or Canvas for this.
 
 ```js
 import { parseBoard } from 'board-json';
@@ -19,14 +21,14 @@ const board = parseBoard('{"schema":1,"demo":true,"objects":[]}');
 console.log(board.schema);
 ```
 
-CommonJSからも、Node.js 24以上の同期ESM読み込みを使って利用できます。
+You can also use CommonJS. Node.js 24 or later can load an ES module with `require`.
 
 ```js
 const { validateBoard } = require('board-json');
 const board = validateBoard({ schema: 1, demo: true, objects: [] });
 ```
 
-ブラウザで利用する場合は、npmパッケージを解決できるバンドラー等を使い、HTMLのCanvas要素に描画します。
+In a browser, use a bundler or another tool that can load the npm package. Draw the board on an HTML Canvas.
 
 ```js
 import { prepareBoard, renderBoard } from 'board-json';
@@ -36,40 +38,50 @@ const canvas = document.querySelector('canvas');
 renderBoard(canvas, prepared, { elapsedMs: 0 });
 ```
 
-画像は埋め込みデータURLから読み込みます。外部URLの取得、保存、認証は実装しません。TypeScript向けの型定義も同梱しており、サーバー側でも検証APIを利用できます。Canvas描画APIを実行するには対応するブラウザのCanvas環境が必要です。
+The package loads images from data URLs inside the board. It does not fetch external URLs, save data, or handle login. The package includes TypeScript types. You can also check a board on a server. The drawing API needs a browser with Canvas support.
 
-## v1：静的なボードと座標
+## v1: Static boards and positions
 
-Board JSONはUTF-8のJSONオブジェクトです。ルートの必須項目は、`schema`（数値の `1`）、`demo`（真偽値の `true`）、`objects`（0〜50個の要素を持つ配列）です。`demo` は現行形式との互換性のための値で、公開やアクセスを許可する設定ではありません。公開用の例には架空のデータだけを使います。
+A board is a JSON object in UTF-8. It needs these three fields at the top level:
 
-ルートの `orientation` は任意の文字列で、ボードの描画領域を決めます。
+- `schema`: the number `1`.
+- `demo`: the boolean value `true`. This value keeps old boards working. It does not allow public access or give permission.
+- `objects`: an array of 0 to 50 objects.
 
-- 省略または `"landscape"`：1200 × 675（16:9）
-- `"portrait"`：675 × 1200（9:16）
+Use only made-up data in public examples.
 
-指定する場合、上記以外の値は無効です。原点はどちらも左上の `(0, 0)` で、右に行くほど `x`、下に行くほど `y` が大きくなります。ボードの向きは画面の向きとは別です。出力先に合わせるときは、座標を回転させず、縦横比を保って描画領域全体が収まるように拡大・縮小します。
+You can add the `orientation` string to set the board size.
 
-座標の入力上限と描画領域は別です。作成側は、折り返したテキストも含めて、要素全体が選んだ向きの描画領域に収まるように配置してください。
+- No value or `"landscape"`: 1200 × 675 (16:9).
+- `"portrait"`: 675 × 1200 (9:16).
 
-## 要素
+Other values are not valid. The top left corner is `(0, 0)`. The `x` value grows to the right. The `y` value grows down.
 
-各要素に `id`、`type`、`x`、`y`、`w`、`h` が必要です。`id` は半角英数字・アンダースコア・ハイフンで1〜40文字とし、同じボードで重複させません。`x` と `y` は0以上1800以下、`w` と `h` は0より大きく1800以下の有限の数です。
+The board and the screen can have different orientations. Do not rotate the coordinates to fit the screen. Keep the aspect ratio and fit the whole board on the screen.
 
-| `type` | 描くもの | `x`, `y` と `w`, `h` の意味 |
+The limits for the position values are not the same as the board size. Put each object inside the board. Make sure all lines of text fit too.
+
+## Objects
+
+Each object needs `id`, `type`, `x`, `y`, `w`, and `h`. An `id` has 1 to 40 characters. Use only ASCII letters, digits, underscores, and hyphens. Each `id` must be unique on a board.
+
+Both `x` and `y` are finite numbers from 0 to 1800. Both `w` and `h` are finite numbers greater than 0 and no greater than 1800.
+
+| `type` | What to draw | Meaning of `x`, `y`, `w`, and `h` |
 | --- | --- | --- |
-| `rect` | 塗りつぶした長方形 | 左上の座標と幅・高さ |
-| `text` | プレーンテキスト | 左上の座標と折り返し幅・文字サイズ。`h` はテキスト欄の高さではありません。 |
-| `line` | 直線 | 始点は `(x, y)`、終点は `(x + w, y + h)`。現行形式では `w` と `h` に0や負数を指定できません。 |
-| `image` | 埋め込み画像 | 左上の座標と描画する幅・高さ。`src` が必要です。 |
+| `rect` | A filled rectangle | Top left position, width, and height. |
+| `text` | Plain text | Top left position, line wrap width, and font size. `h` is not the height of a text box. |
+| `line` | A straight line | Start at `(x, y)` and end at `(x + w, y + h)`. Version 1 does not allow zero or negative values for `w` or `h`. |
+| `image` | An image inside the board | Top left position, width, and height. It needs `src`. |
 
-- `color` は任意の色指定です。`#RRGGBB` 形式で、省略時は `#214267` です。長方形とテキストの塗り、直線の線色に使います。
-- `text` は任意の文字列です。省略時は空文字列で、上限は200 UTF-16コード単位です。HTMLやMarkdownとして解釈しません。絵文字をアイコンとして使う場合も `text` に入れます。
-- `image` の `src` は、PNG・JPEG・WebPのBase64データURLです。接頭辞を含めて120,000文字以内とし、外部画像URLは使いません。
-- 図形や画像を重ねるときは、後の要素を前面に描きます。文字と他の要素との厳密な重ね順や、フォントによる表示差はこの仕様では定めません。
+- `color` is optional. Use `#RRGGBB` colors. The default is `#214267`. The color is used for rectangles, text, and lines.
+- `text` is an optional string. The default is an empty string. It can have up to 200 UTF-16 code units. The text is plain text, not HTML or Markdown. You can also put emoji in `text`.
+- An image needs `src`. Use a PNG, JPEG, or WebP Base64 data URL. The limit is 120,000 characters, including the prefix. Do not use external image URLs.
+- Later shapes and images appear in front of earlier ones. This format does not define the exact layer order of text with other objects. It also does not define differences between fonts.
 
-## ダミー例
+## Example
 
-淡い色の長方形に、架空の点検状況を表示します。
+This example shows a light-colored rectangle and text with a made-up inspection result.
 
 ```json
 {
@@ -77,19 +89,21 @@ Board JSONはUTF-8のJSONオブジェクトです。ルートの必須項目は�
   "demo": true,
   "objects": [
     {"id": "card", "type": "rect", "x": 60, "y": 60, "w": 460, "h": 120, "color": "#E8F1FB"},
-    {"id": "label", "type": "text", "x": 88, "y": 96, "w": 404, "h": 34, "text": "点検：3件中2件完了"}
+    {"id": "label", "type": "text", "x": 88, "y": 96, "w": 404, "h": 34, "text": "Checks: 2 of 3 done"}
   ]
 }
 ```
 
-## v2：図形とアニメーション
+## v2: Shapes and animation
 
-v2はv1を拡張します。ルートの `schema` を数値の `2` にします。その他のルート項目、座標、既存4種類の要素、色、文字、画像および描画順の意味はv1から継承します。v1のデータは変更不要です。v2を理解しない実装にv2を渡す場合は未対応として扱い、未対応要素を黙って削除しません。
+Version 2 adds new features to version 1. Use the number `2` for `schema`. The other top-level fields work as before. The position rules, the four v1 object types, colors, text, images, and drawing order also stay the same.
 
-### 新しい図形
+You do not need to change v1 data. If an app does not support v2, it must report that it does not support the board. It must not silently remove objects it does not support.
 
-- `ellipse`：`x, y, w, h` で外接矩形を指定する塗りつぶし楕円。幅と高さが等しい場合は円。色は既存の `color`。
-- `polygon`：`x, y, w, h` で外接矩形を指定し、`points` に3〜64個の頂点を配列 `[[u,v],…]` で指定する塗りつぶし多角形。各座標は0〜1の有限数。頂点のボード座標は `(x+u*w, y+v*h)`。最後の頂点と最初の頂点は自動で結び、自己交差しない非退化多角形とします。色は既存の `color`。三角形、台形、ひし形などを共通の形式で表します。
+### New shapes
+
+- `ellipse`: Draw a filled ellipse. Use `x`, `y`, `w`, and `h` to set the box around it. When the width and height are equal, it is a circle. Use `color` as before.
+- `polygon`: Draw a filled polygon. Use `x`, `y`, `w`, and `h` to set the box around it. Use `points` to list 3 to 64 corners as `[[u,v],…]`. Each coordinate is a finite number from 0 to 1. The board position of each corner is `(x+u*w, y+v*h)`. The last corner joins the first. The edges must not cross. The polygon must have a non-zero area. Use `color` as before. You can draw triangles, trapezoids, and diamonds with this format.
 
 ```json
 {"schema":2,"demo":true,"objects":[
@@ -98,29 +112,33 @@ v2はv1を拡張します。ルートの `schema` を数値の `2` にします�
 ]}
 ```
 
-### アニメーション
+### Animation
 
-各要素の任意の `animation` は、時間に対応する表示状態を宣言するデータです。アニメーションがない要素は静的なままです。任意のコード、外部URL、音声、操作イベント等は実行しません。
+Each object can have an `animation` field. It describes how the object looks over time. An object without animation stays still. The format does not run code, fetch external URLs, play audio, or handle user input.
 
-| フィールド | 意味 |
+| Field | Meaning |
 | --- | --- |
-| `durationMs` | 1周期の長さ。1〜60000の整数（ミリ秒）。 |
-| `iterations` | 1〜1000の整数、または文字列 `"infinite"`。省略時は1回。 |
-| `keyframes` | 2〜64件のキーフレーム。最初の `t` は0、最後は `durationMs`。重複を許さず昇順。単位はミリ秒。 |
+| `durationMs` | Length of one cycle, in milliseconds. An integer from 1 to 60000. |
+| `iterations` | Number of cycles. An integer from 1 to 1000, or the string `"infinite"`. The default is 1. |
+| `keyframes` | A list of 2 to 64 keyframes. The first `t` is 0. The last `t` is `durationMs`. All times are in milliseconds. Each time must be greater than the previous time. |
 
-キーフレームの `t` 以外は、次の任意の値を指定します。最初のフレームの省略値は表の初期値、それ以降の省略値は前のフレームから継承します。
+Each keyframe needs `t`. The other fields are optional. The first keyframe uses the default values for missing fields. Each later keyframe uses the values from the previous keyframe for missing fields.
 
-| フィールド | 意味・初期値 |
+| Field | Meaning and default |
 | --- | --- |
-| `translateX`, `translateY` | ボード座標単位の相対移動。-1800〜1800、初期0。 |
-| `scaleX`, `scaleY` | 拡大縮小倍率。0〜10、初期1。 |
-| `rotation` | 時計回りの回転角（度）。-3600〜3600、初期0。 |
-| `opacity` | 不透明度。0〜1、初期1。 |
-| `src` | image要素のみ。フレームで使用する埋め込み画像データURL。初期値は要素の `src`。 |
+| `translateX`, `translateY` | Move by this amount in board units. From -1800 to 1800. Default: 0. |
+| `scaleX`, `scaleY` | Change the size by this factor. From 0 to 10. Default: 1. |
+| `rotation` | Turn clockwise in degrees. From -3600 to 3600. Default: 0. |
+| `opacity` | How solid the object looks. From 0 to 1. Default: 1. |
+| `src` | Only for image objects. Use an image data URL for this frame. Default: the object's `src`. |
 
-数値は有限数であり、隣接キーフレーム間を線形補間します。画像の `src` は補間せず、そのキーフレームの時刻に瞬時に切り替えます。画像は事前に読み込んでから再生します。画像フレームの交換は同一要素の位置・サイズを変えません。
+All number values must be finite. Values change at a steady rate between two keyframes (linear interpolation). Image `src` values do not blend. The image changes at the keyframe time. Load all images before the animation starts. Changing an image does not change its position or size.
 
-変換の中心は `(x+w/2,y+h/2)`（textは既存座標と文字サイズに基づく基準矩形）。基準位置から拡大縮小、回転、移動の順に適用し、不透明度を掛けます。他の要素や描画順は変わりません。再生時刻はボードの表示開始を0とし、繰り返し時は周期内の時刻で評価します。有限回の場合、全周期終了後は最後のキーフレームの状態を保持します。静的な時刻0の評価も同じルールです。
+The center of the change is `(x+w/2,y+h/2)`. For text, use the box based on its position and font size.
+
+Start from the original position. First change the size, then rotate, then move. Apply the opacity value. Do not change other objects or the drawing order.
+
+Time starts at 0 when the board first appears. With repeats, use the time within the current cycle. After the last finite cycle, keep the last keyframe state. Use the same rules to get a still image at time 0.
 
 ```json
 {"schema":2,"demo":true,"objects":[
@@ -132,20 +150,26 @@ v2はv1を拡張します。ルートの `schema` を数値の `2` にします�
 ]}
 ```
 
-#### 画像フレームの容量
+#### Image size limits in animation
 
-画像はv1と同じPNG/JPEG/WebPのBase64データURLのみで、各値は接頭辞込み120,000文字以内。外部画像URL・SVG・動画・音声は対象外です。画像要素の `src` とキーフレームの `src`（各出現分）を合わせ、ボード全体で2,000,000文字までとします。1画像要素につき `src` を指定したキーフレームは最大16件とします。少数の軽量な圧縮画像を使う想定です。上限超過や不正な値は明示的に拒否し、切り詰めません。
+Use only PNG, JPEG, or WebP Base64 data URLs, as in v1. Each value can have up to 120,000 characters, including the prefix. Do not use external image URLs, SVG, video, or audio.
 
-### 共通描画とアプリ固有の出力
+Add the lengths of every image object's `src` and every keyframe's `src`. Count each use separately, even for the same image. The total for the entire board must not exceed 2,000,000 characters.
 
-仕様は描画データと任意の時刻の状態評価までを定めます。WhiteboardとFaceboardの両方が同じ時刻評価と描画処理を使えるようにします。自動再生、停止、再表示、操作部品、保存、エクスポートのUIは各アプリケーションの責務です。
+Each image object can have at most 16 keyframes with `src`. Use a few small, compressed images. Reject data that is too large or invalid. Do not cut the data to fit.
 
-Whiteboardでは、PPTボタンは明示的に `t = 0` の静止状態を出力し、現在の再生位置やアニメーションをPowerPointへ持ち込みません。画像書き出しも同じ静止状態とします。これはWhiteboardの出力方針であり、Board JSONの必須エクスポート仕様ではありません。
+### Shared drawing and app-specific output
 
-### 互換性・検証
+This format defines drawing data and how to get the board state at any time. Whiteboard and Faceboard can use the same code to get the state and draw it.
 
-- v1の既存データ、出力、テストは維持する。
-- v2の新しい図形・フレーム評価・変換・画像切替・入力境界・再生終了・繰り返し境界をテストする。
-- WhiteboardのPPTは、再生中の時刻にかかわらず時刻0の表示と一致することを検証する。
-- WhiteboardとFaceboardのレンダリングを同じ例で確認する。
-- 図形に追従するコネクタや操作UIは今回の仕様の対象外とする。
+Each app controls its own autoplay, stop, display refresh, buttons, saving, and export UI.
+
+In Whiteboard, the PPT button exports the still board at `t = 0`. It does not export the current animation time or the animation itself to PowerPoint. Image export uses the same still state. This is a rule for Whiteboard, not a required export rule for Board JSON.
+
+### Compatibility and tests
+
+- Keep v1 data, output, and tests working.
+- Test v2 shapes, keyframes, changes to objects, image changes, input limits, the end of animation, and repeat boundaries.
+- Check that Whiteboard PPT export matches the board at time 0, no matter when the animation is playing.
+- Check Whiteboard and Faceboard with the same examples.
+- Lines that follow moving shapes and user input controls are not part of this format.
