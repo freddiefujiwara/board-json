@@ -1,13 +1,12 @@
 # Board JSON animation module (01-1A3)
 
 `src/animation.mjs` implements the schema 2 animation rules from the
-[specification](../README.md) as an isolated module, so it can land in
-parallel with the ellipse/polygon module (01-1A2) without either side
-editing the shared `src/validation.mjs`, `src/renderer.mjs`, or
-`src/index.mjs`. Until the 01-1C joint integration registers it,
-`validateBoard` accepts `schema: 2` shapes (01-1C shapes side) but
-rejects any element `animation`, and nothing here is reachable from the
-public entry point.
+[specification](../README.md). It landed as an isolated module in
+parallel with the ellipse/polygon module (01-1A2); the 01-1C joint
+integration then registered it in the shared `src/validation.mjs`,
+`src/renderer.mjs`, and `src/index.mjs`, so `validateBoard` accepts an
+optional element `animation` on every schema 2 element type and the
+animation API is exported from the public entry point.
 
 ## API
 
@@ -49,34 +48,40 @@ public entry point.
   each authored keyframe `src` occurrence, repeats included, total at
   most 2,000,000 characters, with the per-element 16-occurrence limit.
   Oversized input is rejected, never truncated. A canonical animation
-  retains only actual switches and has already passed this check in its
-  authored form, so the budget is not re-applied to it.
+  retains only actual switches, so re-validating a canonical board
+  charges each switch once and stays within the budget its authored
+  form already passed.
 - `applyAnimationTransform(ctx, object, state)` applies an evaluated
   state around the element center `(x+w/2, y+h/2)`: scale, then clockwise
   rotation in degrees, then translation, with opacity multiplying the
   current alpha. The caller wraps drawing in `save`/`restore`.
 
-## 01-1C integration checklist
+## 01-1C integration (done)
 
-1. Rebase onto whichever of 01-1A2 / 01-1A3 merged first; only then edit
-   the shared entry points, once.
-2. `validateBoard`: accept `schema: 2`, normalize each element's optional
-   `animation` with `normalizeAnimation`, run
-   `assertAnimationImageBudget` on the raw objects, and keep rejecting
-   unsupported shapes/animations instead of dropping them.
-3. `prepareBoard`: pre-decode `animationImageSources(object)` for every
-   image element into the existing source-keyed image map.
-4. `renderBoard`: accept an explicit elapsed time (default 0, the static
-   appearance), evaluate each element, wrap `drawObject` in
-   `save`/`applyAnimationTransform`/`restore`, and draw image elements
-   with the evaluated `state.src`.
-5. Export the animation API from `src/index.mjs`, add
-   `test/animation.test.mjs` (and the shapes tests) to the CI unit-test
-   command so the 100% coverage gate covers the new modules, and add a
-   browser pixel check for rotation and image switching.
+- `validateBoard`: schema 2 elements normalize their optional
+  `animation` with `normalizeAnimation`, appended after the base fields
+  (and after polygon `points` / image `src`). The board-wide budget is
+  charged on the authored objects after normalization, so malformed
+  objects report their own error first and authored repeats still
+  count. Invalid animation data fails closed; schema 1 keeps dropping
+  the unknown field, as before.
+- `prepareBoard`: pre-decodes `animationImageSources(object)` for every
+  image element into the existing source-keyed image map, so a keyframe
+  image switch never waits on a decode.
+- `renderBoard`: accepts `elapsedMs` (default 0, the static t=0
+  appearance; invalid values are rejected), evaluates each animated
+  element, applies its transform inside `drawObject`'s
+  `save`/`restore`, and draws image elements with the evaluated
+  `state.src`, falling back to the element `src` before the first
+  switch. The host owns timers and UI.
+- The animation API and limits are exported from `src/index.mjs`. The CI
+  unit-test command covers `src/*.mjs` at 100% lines/functions/branches,
+  and the real-Chromium test checks rotation, image switching, blink
+  scaling, and the t=0 static state by pixel.
 
 ## Verification
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-include='src/animation.mjs' --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/animation.test.mjs
+node --test --experimental-test-coverage --test-coverage-include='src/*.mjs' --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/core.test.mjs test/shapes.test.mjs test/animation.test.mjs
+CHROMIUM_PATH=/path/to/chromium node --test test/browser.test.mjs
 ```

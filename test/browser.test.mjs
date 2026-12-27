@@ -69,13 +69,34 @@ try {
   assert(is(200,150,[0,170,0,255]),'later object over ellipse');
   assert(is(500,250,[0,0,255,255])&&is(500,120,[0,0,255,255]),'polygon fill');
   assert(is(420,120,[255,255,255,255])&&is(580,120,[255,255,255,255]),'outside polygon');
-  rejected=false;try{validateBoard({schema:2,demo:true,objects:[{id:'a',type:'ellipse',x:0,y:0,w:10,h:10,animation:{durationMs:1000,keyframes:[{t:0},{t:1000}]}}]});}catch{rejected=true;}
-  assert(rejected,'unintegrated animation fails closed');
-  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes';
+  rejected=false;try{validateBoard({schema:2,demo:true,objects:[{id:'a',type:'ellipse',x:0,y:0,w:10,h:10,animation:{durationMs:0,keyframes:[{t:0},{t:1000}]}}]});}catch{rejected=true;}
+  assert(rejected,'invalid animation fails closed');
+  // 01-1C animation side: rotation, image switching and t=0 static state
+  // through the shared validateBoard/prepareBoard/renderBoard.
+  const redGlyph=document.createElement('canvas');redGlyph.width=2;redGlyph.height=2;const rg=redGlyph.getContext('2d');rg.fillStyle='#ff0000';rg.fillRect(0,0,2,2);
+  const animated=await prepareBoard({schema:2,demo:true,objects:[
+    {id:'bar',type:'rect',x:100,y:100,w:200,h:40,color:'#ff0000',
+     animation:{durationMs:100,keyframes:[{t:0,rotation:0},{t:100,rotation:90}]}},
+    {id:'pic',type:'image',x:400,y:100,w:100,h:100,src:glyph.toDataURL('image/png'),
+     animation:{durationMs:100,keyframes:[{t:0},{t:50,src:redGlyph.toDataURL('image/png')},{t:100}]}},
+    {id:'eye',type:'ellipse',x:600,y:100,w:100,h:100,color:'#00aa00',
+     animation:{durationMs:100,keyframes:[{t:0,scaleY:1},{t:50,scaleY:0.1},{t:100,scaleY:1}]}}]});
+  // Default render is the t=0 static appearance.
+  renderBoard(canvas,animated,{width:1200,height:675,pixelRatio:1});
+  assert(is(110,120,[255,0,0,255])&&is(200,50,[255,255,255,255]),'t=0 horizontal bar');
+  assert(is(450,150,[0,0,255,255]),'t=0 base image');
+  assert(is(650,110,[0,170,0,255]),'t=0 open eye');
+  renderBoard(canvas,animated,{width:1200,height:675,pixelRatio:1,elapsedMs:50});
+  assert(is(450,150,[255,0,0,255]),'keyframe image switch at t=50');
+  assert(is(650,110,[255,255,255,255])&&is(650,150,[0,170,0,255]),'blink scaleY at t=50');
+  renderBoard(canvas,animated,{width:1200,height:675,pixelRatio:1,elapsedMs:100});
+  assert(is(200,50,[255,0,0,255])&&is(110,120,[255,255,255,255]),'rotated bar holds final frame');
+  assert(is(450,150,[255,0,0,255]),'switched image holds final frame');
+  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation';
 }catch(error){result.textContent='FAIL: '+error.stack;}
 </script>`;
 
-test('real Chromium renders and validates a v1 Board JSON scene',async()=>{
+test('real Chromium renders and validates v1 and v2 Board JSON scenes',async()=>{
   const root=fileURLToPath(new URL('..',import.meta.url));
   const server=createServer(async(req,res)=>{
     if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(browserHtml);return;}
@@ -93,6 +114,6 @@ test('real Chromium renders and validates a v1 Board JSON scene',async()=>{
     let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',s=>stdout+=s);child.stderr.setEncoding('utf8').on('data',s=>stderr+=s);
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
     assert.equal(code,0,stderr.slice(-2000));
-    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes<\/pre>/,stdout.slice(0,3000));
+    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation<\/pre>/,stdout.slice(0,3000));
   }finally{await new Promise(resolve=>server.close(resolve));}
 });

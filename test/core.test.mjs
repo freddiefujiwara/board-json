@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardDimensions, fitViewport, validateBoard, validateImageSource, parseBoard, prepareBoard, renderBoard, wrapText, SUPPORTED_SCHEMAS, SHAPE_TYPES, MIN_POLYGON_POINTS, MAX_POLYGON_POINTS} from '../src/index.mjs';
+import {boardDimensions, fitViewport, validateBoard, validateImageSource, parseBoard, prepareBoard, renderBoard, wrapText, SUPPORTED_SCHEMAS, SHAPE_TYPES, MIN_POLYGON_POINTS, MAX_POLYGON_POINTS, normalizeAnimation, evaluateAnimation, staticAnimationState, animationImageSources, assertAnimationImageBudget, applyAnimationTransform, MAX_ANIMATION_IMAGE_TOTAL_LENGTH, MAX_ANIMATION_IMAGE_KEYFRAMES} from '../src/index.mjs';
 import {normalizeObjectBase} from '../src/validation.mjs';
 import {decodeDataImage, drawObject} from '../src/renderer.mjs';
 
@@ -158,7 +158,7 @@ test('schema 2 accepts v1 types plus ellipse/polygon in canonical order (01-1C s
   assert.equal('points' in validateBoard(boardV2([{...rect,points:diamond}])).objects[0],false);
 });
 
-test('schema 2 fails closed: shape errors, v1-only boards, unknown types and unintegrated animation',()=>{
+test('schema 2 fails closed: shape errors, v1-only boards, unknown types and invalid animation',()=>{
   // v1 never accepts the v2 shapes.
   for(const shape of [ellipse,polygon])assert.throws(()=>validateBoard(board([shape])),/id or type/);
   for(const bad of [{...rect,type:'star'},{...rect,type:'Ellipse'},{...ellipse,id:'a a'}])assert.throws(()=>validateBoard(boardV2([bad])),/id or type/);
@@ -173,8 +173,9 @@ test('schema 2 fails closed: shape errors, v1-only boards, unknown types and uni
   assert.throws(()=>validateBoard(boardV2([],{demo:false})),/Invalid Board JSON/);
   assert.throws(()=>validateBoard(boardV2([],{orientation:'square'})),/orientation/);
   const animation={durationMs:1000,keyframes:[{t:0},{t:1000}]};
-  for(const object of [rect,ellipse,polygon,img])assert.throws(()=>validateBoard(boardV2([{...object,animation}])),/Unsupported board object animation/);
-  assert.throws(()=>validateBoard(boardV2([{...ellipse,animation:null}])),/animation/);
+  for(const object of [rect,ellipse,polygon,img])assert.equal(validateBoard(boardV2([{...object,animation}])).objects[0].animation.durationMs,1000);
+  assert.throws(()=>validateBoard(boardV2([{...ellipse,animation:null}])),/Invalid animation/);
+  assert.throws(()=>validateBoard(boardV2([{...rect,animation:{durationMs:0,keyframes:[{t:0},{t:1}]}}])),/durationMs/);
   // v1 keeps its unknown-field canonicalization for animation.
   assert.equal('animation' in validateBoard(board([{...rect,animation}])).objects[0],false);
 });
@@ -191,4 +192,77 @@ test('renderBoard draws v2 shapes in array order via the shared drawObject',asyn
   assert(calls.some(c=>c[0]==='closePath'));
   assert(calls.some(c=>c[0]==='fillStyle'&&c[1]==='#334D82'));
   assert.equal(calls.filter(c=>c[0]==='save').length,calls.filter(c=>c[0]==='restore').length);
+});
+
+const imgSourceB='data:image/png;base64,efgh';
+const blink={durationMs:3000,iterations:'infinite',keyframes:[{t:0,scaleY:1},{t:2700,scaleY:1},{t:2800,scaleY:0.1},{t:2900,scaleY:1},{t:3000,scaleY:1}]};
+
+test('schema 2 animation is normalized in canonical order and re-validation is idempotent (01-1C)',()=>{
+  assert.equal(MAX_ANIMATION_IMAGE_TOTAL_LENGTH,2_000_000);assert.equal(MAX_ANIMATION_IMAGE_KEYFRAMES,16);
+  for(const fn of [normalizeAnimation,evaluateAnimation,staticAnimationState,animationImageSources,assertAnimationImageBudget,applyAnimationTransform])assert.equal(typeof fn,'function');
+  // README blink example, on an ellipse.
+  const data=boardV2([{id:'eye',type:'ellipse',x:150,y:100,w:40,h:50,color:'#137C72',animation:blink}]);
+  const normalized=validateBoard(data);
+  assert.deepEqual(Object.keys(normalized.objects[0]),['id','type','x','y','w','h','color','text','animation']);
+  assert.deepEqual(normalized.objects[0].animation.keyframes[2],
+    {t:2800,translateX:0,translateY:0,scaleX:1,scaleY:0.1,rotation:0,opacity:1});
+  assert.deepEqual(validateBoard(normalized),normalized);
+  assert.deepEqual(parseBoard(JSON.stringify(data)),normalized);
+  // Polygon points precede animation; image src precedes animation.
+  const poly=validateBoard(boardV2([{...polygon,animation:blink}])).objects[0];
+  assert.deepEqual(Object.keys(poly),['id','type','x','y','w','h','color','text','points','animation']);
+  const image=validateBoard(boardV2([{...img,animation:{durationMs:100,keyframes:[{t:0},{t:50,src:imgSourceB},{t:100,src:imgSourceB}]}}])).objects[0];
+  assert.deepEqual(Object.keys(image),['id','type','x','y','w','h','color','text','src','animation']);
+  // Canonical keyframes keep src only on an actual switch.
+  assert.deepEqual(image.animation.keyframes.map(f=>f.src),[undefined,imgSourceB,undefined]);
+  assert.deepEqual(validateBoard(boardV2([image])),boardV2([image]));
+  // Static state is the t=0 appearance, not identity.
+  const offset=validateBoard(boardV2([{...rect,animation:{durationMs:100,keyframes:[{t:0,translateX:30,opacity:0.5},{t:100}]}}])).objects[0];
+  assert.equal(staticAnimationState(offset).translateX,30);
+  assert.equal(evaluateAnimation(offset.animation,0).opacity,0.5);
+});
+
+test('schema 2 board-wide image budget charges authored occurrences through validateBoard',()=>{
+  // 17 authored repeats of the same src exceed the 16-keyframe limit even
+  // though the canonical form would keep a single switch.
+  const repeat17={...img,animation:{durationMs:170,keyframes:Array.from({length:18},(_,i)=>({t:i*10,...(i>0?{src:imgSourceB}:{})}))}};
+  assert.throws(()=>validateBoard(boardV2([repeat17])),/Too many animation image keyframes/);
+  const repeat16={...img,animation:{durationMs:160,keyframes:Array.from({length:17},(_,i)=>({t:i*10,...(i>0?{src:imgSourceB}:{})}))}};
+  const canonical=validateBoard(boardV2([repeat16]));
+  assert.equal(canonical.objects[0].animation.keyframes.filter(f=>f.src!==undefined).length,1);
+  assert.deepEqual(validateBoard(canonical),canonical);
+  // Capacity: base plus 16 authored large sources exceed 2,000,000 chars.
+  const prefix='data:image/png;base64,';
+  const largeA=prefix+'a'.repeat(119976),largeB=prefix+'b'.repeat(119976);
+  const over={...img,src:largeA,animation:{durationMs:160,keyframes:Array.from({length:17},(_,i)=>({t:i*10,...(i>0?{src:i%2?largeA:largeB}:{})}))}};
+  assert.throws(()=>validateBoard(boardV2([over])),/exceed board capacity/);
+  // A v1 board is not charged the v2 budget and drops animation as before.
+  assert.equal('animation' in validateBoard(board([{...img,animation:repeat17.animation}])).objects[0],false);
+});
+
+test('prepareBoard pre-decodes keyframe images and renderBoard evaluates elapsed time',async()=>{
+  const animated={...img,x:100,y:100,w:40,h:40,animation:{durationMs:100,keyframes:[{t:0,translateX:0},{t:50,src:imgSourceB},{t:100,translateX:100,rotation:90,opacity:0.5}]}};
+  const eye={id:'eye',type:'ellipse',x:150,y:100,w:40,h:50,color:'#137C72',animation:blink};
+  const loaded=[];
+  const p=await prepareBoard(boardV2([animated,eye,rect]),{loadImage:async src=>{loaded.push(src);return {src};}});
+  assert.deepEqual(loaded,[imgSource,imgSourceB]);
+  assert.deepEqual([...p.images.keys()],[imgSource,imgSourceB]);
+  // Default elapsed time is 0: base image, no translation yet.
+  const f0=fixture();renderBoard(f0.canvas,p,{width:1200,height:675,pixelRatio:1});
+  assert(f0.calls.some(c=>c[0]==='drawImage'&&c[1].src===imgSource));
+  assert(!f0.calls.some(c=>c[0]==='drawImage'&&c[1].src===imgSourceB));
+  // At the switch keyframe the pre-decoded second image is drawn, and the
+  // transform is applied around the element center.
+  const f1=fixture();renderBoard(f1.canvas,p,{width:1200,height:675,pixelRatio:1,elapsedMs:50});
+  assert(f1.calls.some(c=>c[0]==='drawImage'&&c[1].src===imgSourceB));
+  assert(f1.calls.some(c=>c[0]==='translate'&&c[1]===120&&c[2]===120));
+  assert(f1.calls.some(c=>c[0]==='translate'&&c[1]===170&&c[2]===125));
+  assert(f1.calls.some(c=>c[0]==='scale'&&c[1]===1&&c[2]===1));
+  // Final finite frame holds; blink wraps to the next cycle at its boundary.
+  const f2=fixture();renderBoard(f2.canvas,p,{width:1200,height:675,pixelRatio:1,elapsedMs:3000});
+  assert(f2.calls.some(c=>c[0]==='drawImage'&&c[1].src===imgSourceB));
+  assert(f2.calls.some(c=>c[0]==='rotate'&&Math.abs(c[1]-Math.PI/2)<1e-12));
+  assert.equal(f2.calls.filter(c=>c[0]==='save').length,f2.calls.filter(c=>c[0]==='restore').length);
+  for(const elapsedMs of [-1,NaN,Infinity,'50'])assert.throws(()=>renderBoard(f0.canvas,p,{elapsedMs}),/elapsed time/);
+  await assert.rejects(prepareBoard(boardV2([animated]),{loadImage:async src=>{if(src===imgSourceB)throw new Error('Decode failed');return {src};}}),/Decode failed/);
 });
