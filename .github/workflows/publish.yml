@@ -1,0 +1,64 @@
+name: Publish board-json to npm (staged, trusted publishing)
+# Manual only. This workflow never runs on push/PR/tag by itself.
+# It stages the package via npm Trusted Publishing (OIDC, no npm token);
+# a maintainer then approves the staged version with 2FA on npmjs.com
+# before it becomes publicly available. See RELEASING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to stage; must match package.json (e.g. 1.0.0)'
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write # Required for npm Trusted Publishing OIDC
+jobs:
+  stage-publish:
+    # Only ever stage from main, after the package PRs are merged there.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm-publish
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Check npm CLI supports trusted / staged publishing
+        shell: bash
+        run: |
+          npm --version
+          node -e "
+            const { execSync } = require('node:child_process');
+            const v = execSync('npm --version').toString().trim().split('.').map(Number);
+            const min = [11, 5, 1];
+            const ok = v[0] > min[0] || (v[0] === min[0] && (v[1] > min[1] || (v[1] === min[1] && v[2] >= min[2])));
+            if (!ok) { console.error('npm >= 11.5.1 is required for trusted publishing'); process.exit(1); }
+          "
+      - name: Check requested version matches package.json
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          node -e "
+            const pkg = require('./package.json');
+            if (pkg.version !== process.env.REQUESTED_VERSION) {
+              console.error('package.json version ' + pkg.version + ' != requested ' + process.env.REQUESTED_VERSION);
+              process.exit(1);
+            }
+            if (pkg.name !== 'board-json' || pkg.private) { console.error('unexpected package identity'); process.exit(1); }
+          "
+      - name: Unit tests
+        run: node --test test/core.test.mjs test/shapes.test.mjs test/animation.test.mjs test/verify-distribution.test.mjs test/verify-pack.test.mjs
+      - name: Distribution and pack verification
+        run: |
+          node scripts/verify-distribution.mjs
+          node scripts/verify-pack.mjs --consumer
+          rm -f board-json-*.tgz
+      - name: Stage publish via trusted publishing (no token, provenance automatic)
+        run: npm stage publish --access public
+      - name: Next step for the maintainer
+        run: echo "Staged. Approve with 2FA on npmjs.com (package > Staged versions) to make it public, or reject it there. Nothing is public yet."

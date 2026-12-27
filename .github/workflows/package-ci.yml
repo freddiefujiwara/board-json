@@ -1,0 +1,23 @@
+name: Board JSON package CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Distribution and pack verification tests
+        run: node --test test/verify-distribution.test.mjs test/verify-pack.test.mjs
+      - name: Distribution preflight (exports, package.json, secret-like strings)
+        run: node scripts/verify-distribution.mjs
+      - name: Pack verification with real tarball consumer smoke
+        run: node scripts/verify-pack.mjs --consumer --typescript
