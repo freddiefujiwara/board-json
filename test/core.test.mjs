@@ -7,7 +7,7 @@ import {decodeDataImage, drawObject} from '../src/renderer.mjs';
 const rect={id:'r',type:'rect',x:0,y:0,w:400,h:200};
 const line={id:'l',type:'line',x:0,y:1,w:50,h:25,color:'#00FF00'};
 const text={id:'t',type:'text',x:5,y:5,w:40,h:12,text:'こんにちは\nWorld'};
-const imgSource='data:image/png;base64,abcd=';
+const imgSource='data:image/png;base64,abcd';
 const img={id:'i',type:'image',x:1,y:2,w:20,h:30,src:imgSource};
 const board=(objects=[rect,line,text,img],extra={})=>({schema:1,demo:true,objects,...extra});
 
@@ -54,9 +54,19 @@ test('invalid roots, schemas, duplicate IDs and object field bounds are rejected
 
 test('image allowlist and length limits match v1',()=>{
   for(const type of ['png','jpeg','webp'])assert.equal(validateImageSource(`data:image/${type};base64,abcd`),`data:image/${type};base64,abcd`);
-  const prefix='data:image/png;base64,';const exact=prefix+'a'.repeat(120000-prefix.length);
-  assert.equal(validateImageSource(exact),exact);
-  for(const src of [null,exact+'a','https://example.com/p.png','data:image/svg+xml;base64,aaaa','data:image/png;base64,'])assert.throws(()=>validateImageSource(src),/Invalid embedded image/);
+  const prefix='data:image/png;base64,';
+  // A padded Base64 payload must occupy complete four-character groups.
+  const largest=prefix+'a'.repeat(Math.floor((120000-prefix.length)/4)*4);
+  assert.equal(validateImageSource(largest),largest);
+  assert.throws(()=>validateImageSource(largest+'aaaa'),/Invalid embedded image/);
+  for(const valid of ['YWJj','YWI=','YQ==','YWJjYQ=='])assert.equal(validateImageSource(prefix+valid),prefix+valid);
+  for(const invalid of ['a','ab','abc','abcd=','a===','ab=c','a=bc','abcd====','abcd\n','abcd\r','abcd ']){
+    const src=prefix+invalid;
+    assert.throws(()=>validateImageSource(src),/Invalid embedded image/);
+    assert.throws(()=>validateBoard(board([{...img,src}])),/Invalid embedded image/);
+    assert.throws(()=>parseBoard(JSON.stringify(board([{...img,src}]))),/Invalid embedded image/);
+  }
+  for(const src of [null,'https://example.com/p.png','data:image/svg+xml;base64,aaaa',prefix])assert.throws(()=>validateImageSource(src),/Invalid embedded image/);
   assert.throws(()=>validateBoard(board([{...img,src:'no'}])),/Invalid embedded image/);
 });
 
@@ -79,6 +89,10 @@ test('plain text wrapping preserves empty, linebreaks, unicode and punctuation',
   const measure=s=>Array.from(s).length;
   assert.deepEqual(wrapText('',4,measure),['']);
   assert.deepEqual(wrapText('ab\n\ncd',4,measure),['ab','','cd']);
+  for(const separator of ['\n','\r\n','\r','\u2028','\u2029']){
+    assert.deepEqual(wrapText('ab'+separator+separator+'cd'+separator,4,measure),['ab','','cd','']);
+  }
+  assert.deepEqual(wrapText('a\r\nb\rc\nd\u2028e\u2029f',4,measure),['a','b','c','d','e','f']);
   assert.deepEqual(wrapText('abcde',2,measure),['ab','cd','e']);
   assert.deepEqual(wrapText('始。終',2,measure),['始。','終']);
   assert.deepEqual(wrapText('😀😀',1,measure),['😀','😀']);
