@@ -88,7 +88,7 @@ test('image keyframe src switches, inherits and is validated', () => {
   assert.throws(() => normalizeAnimation({durationMs: 10, keyframes: [{t: 0, src: srcB}, {t: 10}]}, rect), /only valid for image/);
   assert.throws(() => normalizeAnimation({durationMs: 10, keyframes: [{t: 0}, {t: 10}]}, {...image, src: 'https://example.com/x.png'}), /Invalid embedded image/);
   assert.throws(() => normalizeAnimation({durationMs: 10, keyframes: [{t: 0, src: 'data:image/svg+xml;base64,aaaa'}, {t: 10}]}, image), /Invalid embedded image/);
-  const many = Array.from({length: 18}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcB} : {})}));
+  const many = Array.from({length: 18}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: i % 2 ? srcB : srcC} : {})}));
   assert.throws(() => normalizeAnimation({durationMs: 170, keyframes: many}, image), /Too many animation image keyframes/);
   const max = Array.from({length: 17}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcB} : {})}));
   assert.equal(normalizeAnimation({durationMs: 160, keyframes: max}, image).keyframes.length, 17);
@@ -168,22 +168,23 @@ test('board-wide image budget counts authored occurrences and enforces limits', 
     ...image,
     animation: {durationMs: 100, keyframes: [{t: 0}, {t: 50, src: srcB}, {t: 100, src: srcB}]},
   };
-  // The repeated srcB counts twice, per occurrence.
-  assert.equal(assertAnimationImageBudget([animated]), srcA.length + 2 * srcB.length);
+  // A repeated effective src is not a new switch, so it counts once;
+  // this keeps raw and normalized forms at the same budget.
+  assert.equal(assertAnimationImageBudget([animated]), srcA.length + srcB.length);
   assert.throws(() => assertAnimationImageBudget([{...image, src: 'nope'}]), /Invalid embedded image/);
   assert.throws(() => assertAnimationImageBudget([{
     ...image, animation: {keyframes: [{t: 0, src: 'nope'}]},
   }]), /Invalid embedded image/);
   const many = {
     ...image,
-    animation: {keyframes: Array.from({length: 17}, () => ({src: srcB}))},
+    animation: {keyframes: Array.from({length: 17}, (_, i) => ({src: i % 2 ? srcB : srcC}))},
   };
   assert.throws(() => assertAnimationImageBudget([many]), /Too many animation image keyframes/);
   const prefix = 'data:image/png;base64,';
   const large = prefix + 'a'.repeat(119976);
   const over = {
     ...image, src: large,
-    animation: {keyframes: Array.from({length: 16}, () => ({src: large}))},
+    animation: {keyframes: Array.from({length: 16}, (_, i) => ({src: i % 2 ? large : large + 'aaaa'}))},
   };
   assert.throws(() => assertAnimationImageBudget([over]), /exceed board capacity/);
 });
@@ -208,4 +209,22 @@ test('applyAnimationTransform scales, rotates, translates around the center and 
     ['translate', -200, -100],
   ]);
   assert.equal(ctx.globalAlpha, 0.4);
+});
+
+test('re-normalizing a normalized animation is idempotent and static is t=0', () => {
+  const keyframes = Array.from({length: 64}, (_, i) => ({
+    t: i * 10, translateX: i, ...(i === 32 ? {src: srcB} : {}),
+  }));
+  const once = normalizeAnimation({durationMs: 630, keyframes}, image);
+  assert.deepEqual(normalizeAnimation(once, image), once);
+  assert.equal(assertAnimationImageBudget([{...image, animation: once}]),
+    assertAnimationImageBudget([{...image, animation: {durationMs: 630, keyframes}}]));
+  const animated = {...image, animation: {
+    durationMs: 100,
+    keyframes: [{t: 0, translateX: 30, opacity: 0.5, src: srcB}, {t: 100, translateX: 0}],
+  }};
+  assert.deepEqual(staticAnimationState(animated),
+    evaluateAnimation(normalizeAnimation(animated.animation, image), 0));
+  assert.equal(staticAnimationState(animated).src, srcB);
+  assert.equal(staticAnimationState(animated).translateX, 30);
 });
