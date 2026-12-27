@@ -11,15 +11,6 @@
 <h1>Board JSON demo</h1>
 <p>Preview build <code>__COMMIT_SHA__</code>. Fictional data only.</p>
 <pre id="out">loading…</pre>
-<script type="module">
-const out = document.getElementById('out');
-try {
-  const mod = await import('./index.mjs');
-  const board = await (await fetch('./demo-board.json')).json();
-  out.textContent = JSON.stringify({ exports: Object.keys(mod), board }, null, 2);
-} catch (e) {
-  out.textContent = 'failed to load preview module: ' + e.message;
-}
-</script>
+<script type="module" src="./demo.mjs"></script>
 </body>
 </html>

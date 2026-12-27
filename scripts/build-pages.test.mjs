@@ -17,6 +17,11 @@ test('preview build is SHA-pinned with manifest and demo', async () => {
   const demo = await readFile(path.join(outDir, 'versions', SHA, 'demo.html'), 'utf8');
   assert.match(demo, new RegExp(SHA));
   assert.doesNotMatch(demo, /__COMMIT_SHA__/);
+  // CSP script-src 'self' requires an external demo script, not inline code.
+  assert.match(demo, /<script type="module" src="\.\/demo\.mjs"><\/script>/);
+  const demoScript = await readFile(path.join(outDir, 'versions', SHA, 'demo.mjs'), 'utf8');
+  assert.match(demoScript, /import\('\.\/index\.mjs'\)/);
+  assert(manifest.files.includes('demo.mjs'));
 });
 
 test('src modules are copied verbatim when present', async () => {
@@ -27,7 +32,7 @@ test('src modules are copied verbatim when present', async () => {
   await writeFile(path.join(srcDir, 'lib', 'x.mjs'), 'export const x = 1;\n');
   const { manifest } = await build({ sha: SHA, outDir: path.join(tmp, 'dist'), srcDir });
   assert.equal(manifest.entrySource, 'src');
-  assert.deepEqual(manifest.files.filter(f => f.endsWith('.mjs')), ['index.mjs', 'lib/x.mjs']);
+  assert.deepEqual(manifest.files.filter(f => f.endsWith('.mjs')), ['demo.mjs', 'index.mjs', 'lib/x.mjs']);
 });
 
 test('short SHA is rejected', async () => {

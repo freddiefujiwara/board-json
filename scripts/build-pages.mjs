@@ -65,6 +65,12 @@ export async function build({ sha = resolveSha(), outDir = path.join(root, 'dist
   await writeFile(path.join(versionDir, 'demo.html'), demoHtml);
   files.push('demo.html');
 
+  // The demo script is a separate file so the demo page CSP
+  // (script-src 'self') allows it; an inline module would be blocked.
+  const demoScript = await readFile(path.join(root, 'demo', 'demo.mjs'), 'utf8');
+  await writeFile(path.join(versionDir, 'demo.mjs'), demoScript);
+  files.push('demo.mjs');
+
   files.push('manifest.json');
   const manifest = {
     name: 'board-json', commit: sha, entry: 'index.mjs', entrySource,
