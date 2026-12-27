@@ -1,6 +1,8 @@
 import {boardDimensions} from './geometry.mjs';
+import {SHAPE_TYPES, normalizeShape} from './shapes.mjs';
 
 export const V1_TYPES = Object.freeze(['rect', 'text', 'line', 'image']);
+export const SUPPORTED_SCHEMAS = Object.freeze([1, 2]);
 export const MAX_IMAGE_DATA_URI_LENGTH = 120_000;
 const IMAGE_URI = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})(?![\s\S])/;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -33,20 +35,29 @@ export function normalizeObjectBase(object, types = V1_TYPES) {
   return result;
 }
 
+// schema 2: v1 types plus ellipse/polygon (01-1C shapes side). Element
+// animation is not integrated yet, so it fails closed instead of being dropped.
+function normalizeV2Object(object) {
+  if (object?.animation !== undefined) throw new TypeError('Unsupported board object animation');
+  return SHAPE_TYPES.includes(object?.type) ? normalizeShape(object) : normalizeObjectBase(object);
+}
+
 export function validateBoard(board) {
   if (!board || typeof board !== 'object' || Array.isArray(board) || board.demo !== true ||
       !Array.isArray(board.objects) || board.objects.length > 50) throw new TypeError('Invalid Board JSON');
-  if (board.schema !== 1) throw new TypeError('Unsupported Board JSON schema (v1 required)');
+  const {schema} = board;
+  if (!SUPPORTED_SCHEMAS.includes(schema)) throw new TypeError('Unsupported Board JSON schema (v1 or v2 required)');
   boardDimensions(board);
+  const normalize = schema === 1 ? object => normalizeObjectBase(object) : normalizeV2Object;
   const seen = new Set();
   const objects = Array.from(board.objects, object => {
-    const normalized = normalizeObjectBase(object);
+    const normalized = normalize(object);
     if (seen.has(normalized.id)) throw new TypeError('Duplicate board object id');
     seen.add(normalized.id);
     return normalized;
   });
   const {orientation} = board;
-  return {schema: 1, demo: true, ...(orientation === undefined ? {} : {orientation}), objects};
+  return {schema, demo: true, ...(orientation === undefined ? {} : {orientation}), objects};
 }
 
 export function parseBoard(json) {

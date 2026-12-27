@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: '24'
       - name: Unit tests with 100% coverage
-        run: node --test --experimental-test-coverage --test-coverage-include='src/*.mjs' --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/core.test.mjs
+        run: node --test --experimental-test-coverage --test-coverage-include='src/*.mjs' --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/core.test.mjs test/shapes.test.mjs test/animation.test.mjs
       - name: Real browser canvas rendering
         shell: bash
         run: |

@@ -1,8 +1,9 @@
 import {normalizeObjectBase} from './validation.mjs';
 
 /**
- * Board JSON schema 2 shapes (01-1A2), isolated from the shared
- * validation/renderer entry points until the 01-1C joint integration.
+ * Board JSON schema 2 shapes (01-1A2). Registered in the shared entry
+ * points by 01-1C: `validateBoard` dispatches schema 2 shapes to
+ * `normalizeShape`, and `drawObject` delegates them to `drawShape`.
  *
  * - ellipse: filled ellipse inscribed in the bounding box `x, y, w, h`.
  * - polygon: filled polygon whose 3-64 `points` are `[u, v]` in 0..1,

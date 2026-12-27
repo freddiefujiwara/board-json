@@ -5,8 +5,9 @@
 parallel with the ellipse/polygon module (01-1A2) without either side
 editing the shared `src/validation.mjs`, `src/renderer.mjs`, or
 `src/index.mjs`. Until the 01-1C joint integration registers it,
-`validateBoard` still rejects `schema: 2` and nothing here is reachable
-from the public entry point.
+`validateBoard` accepts `schema: 2` shapes (01-1C shapes side) but
+rejects any element `animation`, and nothing here is reachable from the
+public entry point.
 
 ## API
 
