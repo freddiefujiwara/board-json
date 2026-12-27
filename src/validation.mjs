@@ -2,13 +2,17 @@ import {boardDimensions} from './geometry.mjs';
 
 export const V1_TYPES = Object.freeze(['rect', 'text', 'line', 'image']);
 export const MAX_IMAGE_DATA_URI_LENGTH = 120_000;
-const IMAGE_URI = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+const IMAGE_URI = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})(?![\s\S])/;
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
 const coordinate = n => Number.isFinite(n) && n >= 0 && n <= 1800;
 
 export function validateImageSource(src) {
-  if (typeof src !== 'string' || src.length > MAX_IMAGE_DATA_URI_LENGTH || !IMAGE_URI.test(src)) {
+  if (typeof src !== 'string' || src.length > MAX_IMAGE_DATA_URI_LENGTH) {
+    throw new TypeError('Invalid embedded image');
+  }
+  const match = IMAGE_URI.exec(src);
+  if (!match || match[1].length % 4 !== 0) {
     throw new TypeError('Invalid embedded image');
   }
   return src;

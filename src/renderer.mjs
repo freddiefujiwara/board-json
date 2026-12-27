@@ -22,7 +22,7 @@ export async function prepareBoard(input, {loadImage = decodeDataImage} = {}) {
 /** Wrap plain text in logical pixels, including Japanese and emoji. */
 export function wrapText(text, maxWidth, measure) {
   const lines = [];
-  for (const paragraph of text.split('\n')) {
+  for (const paragraph of text.split(/\r\n|[\r\n\u2028\u2029]/u)) {
     let line = '';
     // Keep Japanese closing punctuation with its preceding character where possible.
     for (const char of paragraph.match(/.[、。！？」』）】]*/gu) ?? []) {

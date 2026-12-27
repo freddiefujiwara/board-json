@@ -40,6 +40,15 @@ try {
   assert(v.top===175&&v.left===0,'aspect-fit placement');
   assert(is(800,20,[255,255,255,255]),'full viewport background');
   assert(is(160,500,[255,0,0,255]),'scaled red rectangle');
+  // Six visible lines from LF, CRLF, CR and Unicode line separators.
+  const multiline=await prepareBoard(base([{id:'multi',type:'text',x:100,y:100,w:100,h:20,color:'#000000',text:'A'+String.fromCodePoint(13,10)+'B'+String.fromCodePoint(13)+'C'+String.fromCodePoint(10)+'D'+String.fromCodePoint(0x2028)+'E'+String.fromCodePoint(0x2029)+'F'}]));
+  renderBoard(canvas,multiline,{width:1200,height:675,pixelRatio:1,style:{lineHeight:1.5}});
+  for(let i=0;i<6;i++){
+    let ink=0;for(let y=100+30*i;y<120+30*i;y++)for(let x=100;x<140;x++)if(pixel(x,y)[0]<160)ink++;
+    assert(ink>5,'multiline ink on line '+(i+1));
+  }
+  let invalidBase64=false;try{validateBoard(base([{...objects[3],src:'data:image/png;base64,a'}]));}catch{invalidBase64=true;}
+  assert(invalidBase64,'malformed Base64 structure rejected synchronously');
   const portrait=await prepareBoard(base([{id:'portrait',type:'rect',x:0,y:0,w:675,h:1200,color:'#117755'}],'portrait'));
   const pview=renderBoard(canvas,portrait,{width:1200,height:675,pixelRatio:1});
   assert(pview.scale===0.5625&&pview.left>400,'portrait fit');
