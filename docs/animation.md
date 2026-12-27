@@ -19,31 +19,38 @@ public entry point.
   fields are rejected. Omitted keyframe fields are resolved during
   normalization: the first frame uses the specification defaults
   (translate 0, scale 1, rotation 0, opacity 1) and later frames inherit
-  the previous frame. For image elements every canonical frame carries
-  the effective `src` (initially the element's own `src`, validated with
-  the shared embedded-image validator); a keyframe `src` on any other
+  the previous frame. For image elements a canonical frame carries
+  `src` only when it switches the effective image (validated with the
+  shared embedded-image validator); a keyframe `src` on any other
   element type is rejected. At most 16 keyframes per image element may
-  specify `src`.
+  specify `src`, and every authored occurrence counts toward that limit,
+  including repeats of the current image. Keeping only switches in the
+  canonical form is what makes re-normalizing it idempotent: the
+  canonical form counts each switch once instead of being charged again
+  for authored repeats it no longer contains.
 - `evaluateAnimation(animation, elapsedMs)` evaluates a normalized
   animation at an explicit elapsed time. Numeric fields interpolate
   linearly; image `src` switches exactly at its keyframe time and is
-  never interpolated. An exact cycle boundary starts the next cycle at
+  never interpolated; `state.src` is present only once a switch has
+  happened, otherwise the host uses the element's own `src`. An exact
+  cycle boundary starts the next cycle at
   t=0; after the final finite cycle the last keyframe (image included)
   is held. `elapsedMs` must be finite and non-negative; fractional
   playback positions are accepted. The library manages no timers or UI.
 - `staticAnimationState(object)` is the t=0 appearance (the first
   keyframe when animated, identity otherwise), used for still output
-  such as Whiteboard's PPT export. Normalization and the image budget
-  are idempotent: canonical frames repeat the effective `src`, and only
-  an actual image switch counts toward the keyframe/capacity limits.
+  such as Whiteboard's PPT export. For an animated image whose first
+  frame does not switch the image, the element's own `src` is supplied.
 - `animationImageSources(object)` lists the unique embedded sources that
   must be pre-decoded before playback, including image-switching
   keyframes, so a frame switch never waits on a decode.
 - `assertAnimationImageBudget(objects)` enforces the board-wide capacity
-  on raw (pre-normalization) objects: element sources plus each authored
-  keyframe `src` occurrence total at most 2,000,000 characters, with the
-  per-element 16-keyframe limit. Oversized input is rejected, never
-  truncated.
+  on authored (raw, pre-normalization) objects: element sources plus
+  each authored keyframe `src` occurrence, repeats included, total at
+  most 2,000,000 characters, with the per-element 16-occurrence limit.
+  Oversized input is rejected, never truncated. A canonical animation
+  retains only actual switches and has already passed this check in its
+  authored form, so the budget is not re-applied to it.
 - `applyAnimationTransform(ctx, object, state)` applies an evaluated
   state around the element center `(x+w/2, y+h/2)`: scale, then clockwise
   rotation in degrees, then translation, with opacity multiplying the

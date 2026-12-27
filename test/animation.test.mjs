@@ -82,7 +82,8 @@ test('image keyframe src switches, inherits and is validated', () => {
     durationMs: 100,
     keyframes: [{t: 0}, {t: 40, src: srcB}, {t: 80}, {t: 100, src: srcC}],
   }, image);
-  assert.deepEqual(normalized.keyframes.map(f => f.src), [srcA, srcB, srcB, srcC]);
+  // Canonical frames carry src only on an actual switch.
+  assert.deepEqual(normalized.keyframes.map(f => f.src), [undefined, srcB, undefined, srcC]);
   // src is image-only, and both the element and keyframe sources must be
   // embedded data URLs accepted by the shared v1 validator.
   assert.throws(() => normalizeAnimation({durationMs: 10, keyframes: [{t: 0, src: srcB}, {t: 10}]}, rect), /only valid for image/);
@@ -90,8 +91,14 @@ test('image keyframe src switches, inherits and is validated', () => {
   assert.throws(() => normalizeAnimation({durationMs: 10, keyframes: [{t: 0, src: 'data:image/svg+xml;base64,aaaa'}, {t: 10}]}, image), /Invalid embedded image/);
   const many = Array.from({length: 18}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: i % 2 ? srcB : srcC} : {})}));
   assert.throws(() => normalizeAnimation({durationMs: 170, keyframes: many}, image), /Too many animation image keyframes/);
+  // Every authored occurrence counts, even repeating the same src:
+  // 16 repeats pass, the 17th is rejected.
   const max = Array.from({length: 17}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcB} : {})}));
   assert.equal(normalizeAnimation({durationMs: 160, keyframes: max}, image).keyframes.length, 17);
+  const repeat17 = Array.from({length: 18}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcB} : {})}));
+  assert.throws(() => normalizeAnimation({durationMs: 170, keyframes: repeat17}, image), /Too many animation image keyframes/);
+  const sameAsBase17 = Array.from({length: 18}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcA} : {})}));
+  assert.throws(() => normalizeAnimation({durationMs: 170, keyframes: sameAsBase17}, image), /Too many animation image keyframes/);
 });
 
 test('evaluate interpolates linearly and matches the specification blink example', () => {
@@ -116,9 +123,11 @@ test('evaluate wraps cycles, holds the final frame and switches images instantly
     durationMs: 100, iterations: 2,
     keyframes: [{t: 0, translateX: 0}, {t: 100, translateX: 10, src: srcB}],
   }, image);
-  assert.equal(evaluateAnimation(animation, 99).src, srcA);
+  // No switch yet: state.src is absent and the host uses the element src.
+  assert.equal(evaluateAnimation(animation, 99).src, undefined);
   // Exact cycle boundary starts the next cycle at t=0...
-  assert.deepEqual(evaluateAnimation(animation, 100), {...staticAnimationState(image), translateX: 0});
+  assert.equal(evaluateAnimation(animation, 100).translateX, 0);
+  assert.equal(evaluateAnimation(animation, 100).src, undefined);
   assert.equal(evaluateAnimation(animation, 150).translateX, 5);
   // ...while the end of the final cycle holds the last keyframe, image included.
   assert.equal(evaluateAnimation(animation, 200).translateX, 10);
@@ -133,7 +142,7 @@ test('evaluate wraps cycles, holds the final frame and switches images instantly
     durationMs: 100,
     keyframes: [{t: 0}, {t: 40, src: srcB}, {t: 100, src: srcC}],
   }, image);
-  assert.equal(evaluateAnimation(switching, 39).src, srcA);
+  assert.equal(evaluateAnimation(switching, 39).src, undefined);
   assert.equal(evaluateAnimation(switching, 40).src, srcB);
   assert.equal(evaluateAnimation(switching, 99).src, srcB);
   assert.equal(evaluateAnimation(switching, 100).src, srcC);
@@ -168,9 +177,10 @@ test('board-wide image budget counts authored occurrences and enforces limits', 
     ...image,
     animation: {durationMs: 100, keyframes: [{t: 0}, {t: 50, src: srcB}, {t: 100, src: srcB}]},
   };
-  // A repeated effective src is not a new switch, so it counts once;
-  // this keeps raw and normalized forms at the same budget.
-  assert.equal(assertAnimationImageBudget([animated]), srcA.length + srcB.length);
+  // Each authored occurrence is charged, repeats included.
+  assert.equal(assertAnimationImageBudget([animated]), srcA.length + 2 * srcB.length);
+  const repeat17 = {...image, animation: {keyframes: Array.from({length: 17}, () => ({src: srcB}))}};
+  assert.throws(() => assertAnimationImageBudget([repeat17]), /Too many animation image keyframes/);
   assert.throws(() => assertAnimationImageBudget([{...image, src: 'nope'}]), /Invalid embedded image/);
   assert.throws(() => assertAnimationImageBudget([{
     ...image, animation: {keyframes: [{t: 0, src: 'nope'}]},
@@ -232,4 +242,21 @@ test('re-normalizing a normalized animation is idempotent and static is t=0', ()
     evaluateAnimation(normalizeAnimation(animated.animation, image), 0));
   assert.equal(staticAnimationState(animated).src, srcB);
   assert.equal(staticAnimationState(animated).translateX, 30);
+  // t=0 without an image switch falls back to the element src, and an
+  // animated non-image has no src at all.
+  const noSwitch = {...image, animation: {durationMs: 100, keyframes: [{t: 0, translateX: 5}, {t: 100}]}};
+  assert.equal(staticAnimationState(noSwitch).src, srcA);
+  assert.equal(staticAnimationState(noSwitch).translateX, 5);
+  assert.equal(staticAnimationState({...rect, animation: noSwitch.animation}).src, undefined);
+  // Authored repeats are charged in the budget, but the canonical form
+  // keeps only the switch, so re-normalizing it stays idempotent.
+  const repeats = {durationMs: 160, keyframes: Array.from({length: 17}, (_, i) => ({t: i * 10, ...(i > 0 ? {src: srcB} : {})}))};
+  const canonical = normalizeAnimation(repeats, image);
+  assert.deepEqual(normalizeAnimation(canonical, image), canonical);
+  assert.equal(canonical.keyframes.filter(f => f.src !== undefined).length, 1);
+  assert.equal(assertAnimationImageBudget([{...image, animation: repeats}]), srcA.length + 16 * srcB.length);
+  // Final-frame hold keeps the last switch even when the last canonical
+  // frame itself carries no src.
+  const hold = normalizeAnimation({durationMs: 100, keyframes: [{t: 0}, {t: 40, src: srcB}, {t: 100}]}, image);
+  assert.equal(evaluateAnimation(hold, 100).src, srcB);
 });
