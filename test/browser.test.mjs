@@ -92,7 +92,22 @@ try {
   renderBoard(canvas,animated,{width:1200,height:675,pixelRatio:1,elapsedMs:100});
   assert(is(200,50,[255,0,0,255])&&is(110,120,[255,255,255,255]),'rotated bar holds final frame');
   assert(is(450,150,[255,0,0,255]),'switched image holds final frame');
-  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation';
+  // Japanese fallback glyphs paint above the 'top' baseline line; their tops
+  // must not be cut flat at y, including at the board top. English ink starts
+  // below y and keeps its position.
+  const tops=await prepareBoard(base([
+    {id:'ja-top',type:'text',x:100,y:0,w:600,h:100,color:'#000000',text:'利用状況'},
+    {id:'ja',type:'text',x:100,y:200,w:600,h:100,color:'#000000',text:'記録合計'},
+    {id:'en',type:'text',x:100,y:400,w:600,h:100,color:'#000000',text:'Board JSON'}]));
+  renderBoard(canvas,tops,{width:1200,height:675,pixelRatio:1});
+  const rowInk=y=>{let n=0;for(let x=100;x<700;x++)if(pixel(x,y)[0]<160)n++;return n;};
+  const inkTop=(from,to)=>{for(let y=from;y<to;y++)if(rowInk(y)>0)return y;return -1;};
+  assert(rowInk(0)<40,'japanese ink not clipped flat at board top: '+rowInk(0));
+  assert(inkTop(0,100)>=0&&inkTop(0,100)<=15,'japanese ink top at board top: '+inkTop(0,100));
+  assert(rowInk(200)<40,'japanese ink not clipped flat at y: '+rowInk(200));
+  assert(inkTop(200,300)>=200&&inkTop(200,300)<=215,'japanese ink top near y: '+inkTop(200,300));
+  assert(rowInk(400)===0&&inkTop(400,500)>400&&inkTop(400,500)<=430,'english ink top below y unchanged: '+inkTop(400,500));
+  result.textContent='PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation, text tops';
 }catch(error){result.textContent='FAIL: '+error.stack;}
 </script>`;
 
@@ -114,6 +129,6 @@ test('real Chromium renders and validates v1 and v2 Board JSON scenes',async()=>
     let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',s=>stdout+=s);child.stderr.setEncoding('utf8').on('data',s=>stderr+=s);
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
     assert.equal(code,0,stderr.slice(-2000));
-    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation<\/pre>/,stdout.slice(0,3000));
+    assert.match(stdout,/<pre id="result">PASS: landscape, portrait, text, image, paint order, DPR, invalid inputs, v2 shapes, v2 animation, text tops<\/pre>/,stdout.slice(0,3000));
   }finally{await new Promise(resolve=>server.close(resolve));}
 });
