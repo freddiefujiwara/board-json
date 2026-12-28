@@ -58,7 +58,13 @@ function drawText(ctx, object, dimensions, style) {
     const spacing = object.h * style.lineHeight;
     const lines = wrapText(object.text, width, value => ctx.measureText(value).width);
     const visible = Math.max(0, Math.floor((height - object.h) / spacing) + 1);
-    lines.slice(0, visible).forEach((line, i) => ctx.fillText(line, object.x, object.y + spacing * i, width));
+    // The 'top' baseline follows the primary font's ascent, so glyphs from a
+    // taller fallback font (for example Japanese) can paint above object.y
+    // and lose their tops to the clip above. Shift the text down by that
+    // first-line overflow so the ink top stays at object.y; text whose ink
+    // already starts below object.y (for example English) does not move.
+    const overflow = Math.max(0, ctx.measureText(lines[0]).actualBoundingBoxAscent || 0);
+    lines.slice(0, visible).forEach((line, i) => ctx.fillText(line, object.x, object.y + overflow + spacing * i, width));
   } finally { ctx.restore(); }
 }
 

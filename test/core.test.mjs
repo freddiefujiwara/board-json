@@ -98,8 +98,8 @@ test('plain text wrapping preserves empty, linebreaks, unicode and punctuation',
   assert.deepEqual(wrapText('😀😀',1,measure),['😀','😀']);
 });
 
-function fixture({initialWidth=1,initialHeight=1,noContext=false}={}){
-  const calls=[];const ctx=new Proxy({}, {get:(o,k)=> k==='measureText'?value=>({width:Array.from(value).length*8}): (...args)=>calls.push([k,...args]),set:(o,k,v)=>{calls.push([k,v]);return true;}});
+function fixture({initialWidth=1,initialHeight=1,noContext=false,ascent}={}){
+  const calls=[];const ctx=new Proxy({}, {get:(o,k)=> k==='measureText'?value=>({width:Array.from(value).length*8,actualBoundingBoxAscent:ascent}): (...args)=>calls.push([k,...args]),set:(o,k,v)=>{calls.push([k,v]);return true;}});
   const canvas={width:initialWidth,height:initialHeight,clientWidth:960,clientHeight:540,getContext:type=>{assert.equal(type,'2d');return noContext?null:ctx;}};
   return {calls,ctx,canvas};
 }
@@ -129,6 +129,17 @@ test('text clipping and invalid canvas options',async()=>{
   assert.throws(()=>renderBoard(fixture({noContext:true}).canvas,p),/context unavailable/);
   assert.throws(()=>drawObject(f.ctx,{...rect,type:'bad'},boardDimensions(),new Map()),/Unsupported board object/);
   const small=await prepareBoard(board([{...rect,w:2,h:4}]));renderBoard(f.canvas,small);assert(f.calls.some(c=>c[0]==='roundRect'&&c[5]===1));
+});
+
+test('text ink above the top baseline shifts down instead of clipping',async()=>{
+  const p=await prepareBoard(board([text]));
+  // Positive actualBoundingBoxAscent (taller fallback glyphs, e.g. Japanese):
+  // every line moves down by the overflow, keeping the line spacing.
+  const shifted=fixture({ascent:3});renderBoard(shifted.canvas,p,{width:1200,height:675,pixelRatio:1});
+  assert.deepEqual(shifted.calls.filter(c=>c[0]==='fillText').map(c=>c[3]),[8,22.4]);
+  // Negative ascent (ink already below y, e.g. English) keeps the old position.
+  const unshifted=fixture({ascent:-2});renderBoard(unshifted.canvas,p,{width:1200,height:675,pixelRatio:1});
+  assert.deepEqual(unshifted.calls.filter(c=>c[0]==='fillText').map(c=>c[3]),[5,19.4]);
 });
 
 const ellipse={id:'e',type:'ellipse',x:80,y:80,w:120,h:60,color:'#137C72'};

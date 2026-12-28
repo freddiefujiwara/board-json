@@ -70,7 +70,7 @@ Both `x` and `y` are finite numbers from 0 to 1800. Both `w` and `h` are finite 
 | `type` | What to draw | Meaning of `x`, `y`, `w`, and `h` |
 | --- | --- | --- |
 | `rect` | A filled rectangle | Top left position, width, and height. |
-| `text` | Plain text | Top left position, line wrap width, and font size. `h` is not the height of a text box. |
+| `text` | Plain text | Top left position, line wrap width, and font size. `h` is not the height of a text box. The top of the first line is not cut off, even for Japanese text. |
 | `line` | A straight line | Start at `(x, y)` and end at `(x + w, y + h)`. Version 1 does not allow zero or negative values for `w` or `h`. |
 | `image` | An image inside the board | Top left position, width, and height. It needs `src`. |
 
